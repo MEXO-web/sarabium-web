@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#f2f2f0">
+<title>Drift</title>
+<style>
+  :root { --ink:#16181c; --dim:#6b7280; --panel:rgba(255,255,255,0.82); }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#f2f2f0; color:var(--ink);
+    font:14px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+    -webkit-user-select:none; user-select:none; touch-action:none; }
+  #view { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #hud { position:fixed; top:env(safe-area-inset-top,8px); left:0; right:0; padding:10px 14px;
+    display:flex; justify-content:space-between; pointer-events:none; font-variant-numeric:tabular-nums; }
+  #hud .box { background:var(--panel); backdrop-filter:blur(8px); border-radius:12px; padding:8px 12px;
+    box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  #spd { font-size:34px; font-weight:650; letter-spacing:-.02em; line-height:1; }
+  #spd span { font-size:13px; font-weight:500; color:var(--dim); margin-left:3px; }
+  #sub { font-size:11px; color:var(--dim); margin-top:4px; }
+  #fps { font-size:11px; color:var(--dim); text-align:right; }
+  .pad { position:fixed; bottom:calc(env(safe-area-inset-bottom,10px) + 10px); display:flex; gap:14px; }
+  #left { left:16px; } #right { right:16px; }
+  .btn { width:76px; height:76px; border-radius:50%; background:var(--panel); backdrop-filter:blur(8px);
+    border:1px solid rgba(0,0,0,.06); box-shadow:0 2px 8px rgba(0,0,0,.10);
+    display:flex; align-items:center; justify-content:center; font-size:26px; color:var(--ink);
+    transition:transform .06s, background .06s; }
+  .btn.on { transform:scale(.94); background:rgba(200,205,212,0.95); }
+  .btn small { font-size:10px; letter-spacing:.08em; color:var(--dim); }
+  #hb { width:64px; height:64px; font-size:12px; letter-spacing:.06em; }
+  #msg { position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+    font-size:13px; color:var(--dim); pointer-events:none; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud">
+  <div class="box">
+    <div id="spd">0<span>km/h</span></div>
+    <div id="sub">roll 0.0&deg; &middot; lat 0.00 g</div>
+  </div>
+  <div class="box" id="fps">&mdash;</div>
+</div>
+<div class="pad" id="left">
+  <div class="btn" id="brake">&#9660;</div>
+</div>
+<div class="pad" id="right">
+  <div class="btn" id="hb"><small>HAND</small></div>
+  <div class="btn" id="gas">&#9650;</div>
+</div>
+<div id="msg">loading</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
