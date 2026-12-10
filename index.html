@@ -2,79 +2,30 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#f2f2f0">
-<title>Drift</title>
-<style>
-  :root { --ink:#16181c; --dim:#6b7280; --panel:rgba(255,255,255,0.80); --edge:rgba(0,0,0,.07); }
-  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body { margin:0; height:100%; overflow:hidden; background:#f2f2f0; color:var(--ink);
-    font:14px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
-    -webkit-user-select:none; user-select:none; touch-action:none; }
-  #view { position:fixed; inset:0; width:100%; height:100%; display:block; }
-  #topleft { position:fixed; left:calc(env(safe-area-inset-left,10px) + 10px);
-    top:calc(env(safe-area-inset-top,10px) + 8px); pointer-events:none; }
-  #minimap { width:104px; height:104px; border-radius:50%; background:rgba(255,255,255,.86);
-    border:2px solid rgba(255,255,255,.95); box-shadow:0 2px 10px rgba(0,0,0,.18); display:block; }
-  #north { position:absolute; left:50%; top:-3px; transform:translateX(-50%); font-size:9px; font-weight:700;
-    letter-spacing:.06em; color:#c2202a; }
-  #readout { margin-top:8px; background:var(--panel); backdrop-filter:blur(8px); border-radius:12px;
-    padding:7px 10px; box-shadow:0 1px 3px rgba(0,0,0,.08); font-variant-numeric:tabular-nums; width:104px; }
-  #spd { font-size:29px; font-weight:650; letter-spacing:-.02em; line-height:1; }
-  #spd span { font-size:11px; font-weight:500; color:var(--dim); margin-left:2px; }
-  #sub { font-size:10px; color:var(--dim); margin-top:3px; white-space:nowrap; }
-  #pause { position:fixed; right:calc(env(safe-area-inset-right,10px) + 10px);
-    top:calc(env(safe-area-inset-top,10px) + 10px); width:46px; height:46px; border-radius:50%;
-    background:var(--panel); backdrop-filter:blur(8px); border:1px solid var(--edge);
-    box-shadow:0 2px 8px rgba(0,0,0,.10); display:flex; align-items:center; justify-content:center;
-    font-size:14px; color:var(--ink); }
-  #pause.on { background:rgba(200,205,212,.95); }
-  #fps { position:fixed; right:calc(env(safe-area-inset-right,10px) + 14px);
-    top:calc(env(safe-area-inset-top,10px) + 64px); font-size:10px; color:var(--dim); text-align:right; }
-  #steerpad { touch-action:none; -webkit-user-select:none; user-select:none; position:fixed; left:calc(env(safe-area-inset-left,10px) + 14px);
-    bottom:calc(env(safe-area-inset-bottom,10px) + 18px); width:150px; height:150px; border-radius:50%;
-    background:rgba(255,255,255,.74); backdrop-filter:blur(8px); border:1px solid var(--edge);
-    box-shadow:0 3px 12px rgba(0,0,0,.13); display:flex; align-items:center; justify-content:space-between;
-    padding:0 13px; }
-  #steerpad .arw { font-size:22px; color:#8b9099; }
-  #knob { width:62px; height:62px; border-radius:50%; background:rgba(255,255,255,.92);
-    border:1px solid rgba(0,0,0,.10); box-shadow:0 2px 6px rgba(0,0,0,.14); transition:transform .04s; }
-  #pedals { position:fixed; right:calc(env(safe-area-inset-right,10px) + 14px);
-    bottom:calc(env(safe-area-inset-bottom,10px) + 18px); display:flex; flex-direction:column; gap:10px;
-    align-items:center; }
-  .pedal { width:92px; height:74px; border-radius:22px; background:rgba(255,255,255,.78);
-    backdrop-filter:blur(8px); border:1px solid var(--edge); box-shadow:0 3px 12px rgba(0,0,0,.13);
-    display:flex; align-items:center; justify-content:center; font-size:26px; color:#31353c;
-    transition:transform .05s, background .05s; }
-  .pedal.on { transform:scale(.96); background:rgba(198,203,210,.96); }
-  #hb { width:92px; height:38px; border-radius:14px; background:rgba(255,255,255,.78);
-    backdrop-filter:blur(8px); border:1px solid var(--edge); box-shadow:0 2px 8px rgba(0,0,0,.10);
-    display:flex; align-items:center; justify-content:center; font-size:11px; letter-spacing:.10em;
-    font-weight:600; color:#31353c; }
-  #hb.on { background:rgba(198,203,212,.96); transform:scale(.96); }
-  #msg { position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
-    font-size:13px; color:var(--dim); pointer-events:none; }
-</style>
+<title>Sarabium</title>
+<style>html,body{margin:0;height:100%;background:#f2f2f0}</style>
 </head>
 <body>
-<canvas id="view"></canvas>
-<div id="topleft">
-  <div style="position:relative"><canvas id="minimap" width="208" height="208"></canvas><div id="north">N</div></div>
-  <div id="readout">
-    <div id="spd">0<span>km/h</span></div>
-    <div id="sub">roll 0.0&deg; &middot; 0.00 g</div>
-  </div>
-</div>
-<div id="pause">&#10073;&#10073;</div>
-<div id="fps">&mdash;</div>
-<div id="steerpad"><div class="arw">&#9664;</div><div id="knob"></div><div class="arw">&#9654;</div></div>
-<div id="pedals">
-  <div id="hb">HAND</div>
-  <div class="pedal" id="gas">&#9650;</div>
-  <div class="pedal" id="brake">&#9660;</div>
-</div>
-<div id="msg">loading</div>
-<script type="module" src="./src/main.js"></script>
+<script>
+/* Stable entry. Never needs a cache-busting URL: it reads build.json fresh
+   and loads that build from its own directory, so no file it uses can be stale. */
+(function () {
+  var LAST = 'fc66267';
+  var done = false;
+  function go(b) {
+    if (done) return;
+    done = true;
+    b = (b && /^[0-9a-f]{7,40}$/.test(b)) ? b : LAST;
+    location.replace('b/' + b + '/');
+  }
+  setTimeout(function () { go(LAST); }, 2500);
+  fetch('build.json?_=' + Date.now(), { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (j) { go(j && j.build); })
+    .catch(function () { go(LAST); });
+})();
+</script>
 </body>
 </html>
