@@ -81,6 +81,7 @@ if (!WITH_MAP) {
 if (WITH_MAP) new GLTFLoader().load('./map.glb', gltf => {
   const root = gltf.scene;
   let tris = 0, meshes = 0, collided = 0;
+  const names = [];
   root.traverse(o => {
     if (!o.isMesh) return;
     meshes++;
@@ -93,19 +94,22 @@ if (WITH_MAP) new GLTFLoader().load('./map.glb', gltf => {
       m.envMapIntensity = 0.35;
       m.needsUpdate = true;
     }
-    if (o.name === 'buildings') {
+    names.push(o.name);
+    if (o.name.toLowerCase().includes('building')) {
       const b = buildGrid(o, COLL.cell);
       COLL.grid = b.grid; COLL.nx = b.nx; COLL.nz = b.nz; collided = b.blocked;
     }
-    if (o.name === 'road_surface') ROADGRID = buildGrid(o, 4.0);
+    if (o.name.toLowerCase().includes('road')) ROADGRID = buildGrid(o, 4.0);
   });
   scene.add(root);
   mapInfo.ready = true;
   mapInfo.meshes = meshes;
   mapInfo.tris = Math.round(tris);
   mapInfo.collisionCells = collided;
+  mapInfo.nodeNames = names;
   window.__map = mapInfo;
   bakeMinimap();
+  try { drawMinimap(SPAWN.x, SPAWN.z, SPAWN_YAW); } catch (e) { console.error('minimap', e); }
   warpNow();
 }, undefined, err => {
   console.error('map.glb failed to load', err);
@@ -291,29 +295,63 @@ press('gas', () => gasDown = true, () => gasDown = false);
 press('brake', () => brakeDown = true, () => brakeDown = false);
 press('hb', () => hbDown = true, () => hbDown = false);
 
-// steering: press or drag anywhere on the round pad. The offset from the centre is
-// the lock, so a thumb can hold a slide without looking down.
+// Steering. One rule: thumb left means wheels left. In this physics a positive
+// steer input turns the car left, so left is +1 here and the pad's x delta is
+// negated on the way in.
+// The pad captures its own touch, and the whole left half of the screen works as a
+// fallback (drag relative to where the thumb landed), so the pad never fights
+// another handler.
 const pad = document.getElementById('steerpad');
 const knob = document.getElementById('knob');
-let steerTarget = 0, steerPointer = null;
-function steerFrom(e) {
+let steerTarget = 0, steerPointer = null, steerX0 = 0, steerMode = 'pad';
+const PAD_LOCK_PX = 0.40;   // fraction of the pad width that means full lock
+
+function lockFromPad(e) {
   const r = pad.getBoundingClientRect();
-  const dx = (e.clientX - (r.left + r.width / 2)) / (r.width * 0.40);
-  steerTarget = Math.max(-1, Math.min(1, dx));
-  knob.style.transform = `translateX(${Math.round(steerTarget * 26)}px)`;
+  const dx = (e.clientX - (r.left + r.width / 2)) / (r.width * PAD_LOCK_PX);
+  return Math.max(-1, Math.min(1, dx));
 }
-pad.addEventListener('pointerdown', e => {
-  e.preventDefault(); steerPointer = e.pointerId;
-  try { pad.setPointerCapture(e.pointerId); } catch (_) {}
-  steerFrom(e);
-});
-pad.addEventListener('pointermove', e => { if (e.pointerId === steerPointer) steerFrom(e); });
-const endSteer = e => {
+
+function setSteer(lock) {          // lock: +1 = thumb right
+  steerTarget = -lock;             // physics sign: + is left
+  knob.style.transform = `translateX(${Math.round(lock * 26)}px)`;
+}
+
+function steerBegin(e) {
+  if (steerPointer !== null) return;
+  const r = pad.getBoundingClientRect();
+  const inPad = e.clientX >= r.left - 30 && e.clientX <= r.right + 30 &&
+                e.clientY >= r.top - 30 && e.clientY <= r.bottom + 30;
+  const leftHalf = e.clientX < innerWidth * 0.5 && e.clientY > innerHeight * 0.22;
+  if (!inPad && !leftHalf) return;
+  steerPointer = e.pointerId;
+  steerX0 = e.clientX;
+  steerMode = inPad ? 'pad' : 'drag';
+  if (inPad) setSteer(lockFromPad(e));
+  else setSteer(0);
+  e.preventDefault();
+}
+
+function steerMove(e) {
   if (e.pointerId !== steerPointer) return;
-  steerPointer = null; steerTarget = 0; knob.style.transform = 'translateX(0px)';
-};
-pad.addEventListener('pointerup', endSteer);
-pad.addEventListener('pointercancel', endSteer);
+  if (steerMode === 'pad') setSteer(lockFromPad(e));
+  else setSteer(Math.max(-1, Math.min(1, (e.clientX - steerX0) / 110)));
+  e.preventDefault();
+}
+
+function steerEnd(e) {
+  if (e.pointerId !== steerPointer) return;
+  steerPointer = null;
+  setSteer(0);
+}
+
+// pointer events, plus a touch fallback for older WebKit
+pad.addEventListener('pointerdown', steerBegin, { passive: false });
+addEventListener('pointerdown', steerBegin, { passive: false });
+addEventListener('pointermove', steerMove, { passive: false });
+addEventListener('pointerup', steerEnd);
+addEventListener('pointercancel', steerEnd);
+window.__steer = () => ({ target: steerTarget, applied: input.steer, pointer: steerPointer, mode: steerMode });
 
 // pause button, top right
 let paused = false;
@@ -413,8 +451,8 @@ function frame(now) {
   input.throttle = (gasDown || keys.has('w') || keys.has('arrowup')) ? 1 : 0;
   input.brake = (brakeDown || keys.has('s') || keys.has('arrowdown')) ? 1 : 0;
   input.handbrake = (hbDown || keys.has(' ')) ? 1 : 0;
-  if (keys.has('a') || keys.has('arrowleft')) steerTarget = -1;
-  if (keys.has('d') || keys.has('arrowright')) steerTarget = 1;
+  if (keys.has('a') || keys.has('arrowleft')) steerTarget = 1;      // left is +1
+  if (keys.has('d') || keys.has('arrowright')) steerTarget = -1;
   input.steer += (steerTarget - input.steer) * Math.min(1, dt * 14);
 
   tick(dt);
@@ -475,8 +513,8 @@ window.__stepFrame = (dtms = 50) => {
   input.throttle = (gasDown || keys.has('w') || keys.has('arrowup')) ? 1 : 0;
   input.brake = (brakeDown || keys.has('s') || keys.has('arrowdown')) ? 1 : 0;
   input.handbrake = (hbDown || keys.has(' ')) ? 1 : 0;
-  if (keys.has('a') || keys.has('arrowleft')) steerTarget = -1;
-  if (keys.has('d') || keys.has('arrowright')) steerTarget = 1;
+  if (keys.has('a') || keys.has('arrowleft')) steerTarget = 1;      // left is +1
+  if (keys.has('d') || keys.has('arrowright')) steerTarget = -1;
   input.steer += (steerTarget - input.steer) * Math.min(1, dt * 14);
   tick(dt);
   const s = carSim.state();
