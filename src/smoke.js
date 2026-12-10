@@ -27,7 +27,7 @@ function softTexture(inner = 0.0) {
 }
 
 class PuffSystem {
-  constructor({ count, color, texture, opacity = 1 }) {
+  constructor({ count, color, texture, opacity = 1, blending = THREE.NormalBlending }) {
     this.count = count;
     this.pos = new Float32Array(count * 3);
     this.size = new Float32Array(count);
@@ -51,7 +51,7 @@ class PuffSystem {
         void main() {
           vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * (430.0 / -mv.z);
+          gl_PointSize = min(aSize * (300.0 / -mv.z), 96.0);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
@@ -65,7 +65,7 @@ class PuffSystem {
         }`,
       transparent: true,
       depthWrite: false,
-      blending: THREE.NormalBlending,
+      blending,
     });
 
     this.points = new THREE.Points(geo, mat);
@@ -111,13 +111,15 @@ class PuffSystem {
 }
 
 export class Smoke {
-  constructor(scene) {
+  constructor(parent) {
     const tex = softTexture();
     // 1100 tyre puffs is enough for a continuous trail at 60 fps on a phone
-    this.tyre = new PuffSystem({ count: 1700, color: 0xf4f4f6, texture: tex, opacity: 0.95 });
+    this.tyre = new PuffSystem({ count: 1200, color: 0xf4f4f6, texture: tex, opacity: 0.95 });
     this.exhaust = new PuffSystem({ count: 160, color: 0x2a2a2e, texture: tex, opacity: 0.55 });
-    scene.add(this.tyre.points);
-    scene.add(this.exhaust.points);
+    this.flame = new PuffSystem({ count: 240, color: 0xff7a12, texture: tex, opacity: 0.85, blending: THREE.AdditiveBlending });
+    parent.add(this.tyre.points);
+    parent.add(this.exhaust.points);
+    parent.add(this.flame.points);
 
     // emission budgets, particles per second
     this.TYRE_RATE = 2200;      // per wheel at full slip
@@ -144,6 +146,7 @@ export class Smoke {
   update(car, dt, throttle) {
     const st = car.state();
     const cp = car.contactPatches();
+    const moving = Math.hypot(st.u, st.v) > 2.0;
     const c = Math.cos(st.psi), s = Math.sin(st.psi);
     let totalRate = 0;
 
@@ -176,18 +179,44 @@ export class Smoke {
         const jx = (Math.random() - 0.5) * spread;
         const jy = (Math.random() - 0.5) * spread;
         // the puff starts almost stationary in the world: the car leaves it behind
-        const vx = (Math.random() - 0.5) * 0.5;
-        const vy = (Math.random() - 0.5) * 0.5;
-        this.tyre.emit(px + jx, 0.10 + Math.random() * 0.10, -(py + jy),
-          vx, 0.35 + Math.random() * 0.4, -vy,
-          0.36 + Math.random() * 0.18, 1.5 + Math.random() * 1.2, 0.70 + 0.6 * frac);
+        // it billows out sideways and up around the tyre, not just behind it
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 0.5 + Math.random() * 1.5;
+        const vx = Math.cos(ang) * rad;
+        const vy = Math.sin(ang) * rad;
+        this.tyre.emit(px + jx, 0.06 + Math.random() * 0.12, -(py + jy),
+          vx, 0.9 + Math.random() * 1.3, -vy,
+          0.42 + Math.random() * 0.26, 1.5 + Math.random() * 1.2, 0.85 + 0.8 * frac);
       }
     }
     this.stats.tyreRate = totalRate;
     this.stats.onset = this._onset[2];
 
     // ---- exhaust: tailpipe, world space, inherits the car's speed so it trails
-    this._accE += this.EXH_RATE * (0.15 + 0.85 * throttle) * dt;
+    // ---- flames: short hot licks from the tailpipe while the tyres are spinning.
+    // Flicker is random per frame, never a steady glow.
+    const lift = moving && throttle < 0.35 && (this._lastThrottle ?? 0) > 0.6;
+    this._lastThrottle = throttle;
+    // flame onset ramps in over the first seconds of movement, one pop at a time
+    if (moving) this._moveT = (this._moveT || 0) + dt; else this._moveT = 0;
+    const ramp = Math.min(1, (this._moveT || 0) / 4.0);
+    const popChance = moving ? ramp * (lift ? 0.5 : 0.02) : 0;
+    if (Math.random() < popChance) {
+      const nfl = 1 + (Math.random() < 0.35 ? 1 : 0);
+      for (let f = 0; f < nfl; f++) {
+        const back = -2.1 - Math.random() * 0.25;
+        const px = st.x + c * back - s * (Math.random() < 0.5 ? 0.4 : -0.4);
+        const py = st.y + s * back + c * (Math.random() < 0.5 ? 0.4 : -0.4);
+        const vx = (st.u * 0.9) + (Math.random() - 0.5) * 1.2;
+        const vy = (st.v * 0.9) + (Math.random() - 0.5) * 1.2;
+        this.flame.emit(px, 0.30 + Math.random() * 0.08, -py,
+          vx * c - vy * s, 0.15 + Math.random() * 0.25, -(vx * s + vy * c),
+          0.10 + Math.random() * 0.10, 0.10 + Math.random() * 0.14, -0.15);
+      }
+    }
+    this.flame.update(dt);
+
+    this._accE += (moving ? this.EXH_RATE * (0.15 + 0.85 * throttle) : 0) * dt;
     let ne = Math.floor(this._accE);
     this._accE -= ne;
     ne = Math.min(ne, 4);

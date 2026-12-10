@@ -103,6 +103,7 @@ export class Car {
     this.road = [0, 0, 0, 0];
     this.roadd = [0, 0, 0, 0];
     this.tipped = false;
+    this.burnout = false;
     this.gear = 1;
     this.shift_t = 0; this.shift_lock = 0; this.shifting = 0;
     this.rpm = this.IDLE;
@@ -213,6 +214,12 @@ export class Car {
     handbrake = Math.max(0, Math.min(1, handbrake));
     const d = this.steer;
 
+    // ---- burnout: both pedals down in first gear at rest. The rear brakes cannot
+    // hold the engine, so the rear wheels spin against them while the front brakes
+    // hold the car. The smoke follows the slip ratio, not the pedal.
+    const burnout = throttle > 0.55 && brake > 0.45 && this.gear === 1 && Math.abs(this.u) < 5.0;
+    this.burnout = burnout;
+
     // ---- drivetrain
     const ratio = this.GEARS[this.gear - 1];
     const rpmGear = ((this.omega[2] + this.omega[3]) * 0.5) * this.FD * ratio * 60 / (2 * Math.PI);
@@ -262,8 +269,9 @@ export class Car {
 
       let tb = 0;
       if (brake > 0.01) tb = (i < 2 ? this.TB_F : this.TB_R) * brake;
+      if (burnout && i >= 2) tb *= 0.18;   // the engine overpowers the rear brakes
       if (handbrake > 0 && i >= 2) {
-        tb = Math.max(tb, this.TB_R * this.HB_TORQUE * handbrake);
+        tb = Math.max(tb, this.TB_R * this.HB_TORQUE * handbrake * (burnout ? 0.18 : 1));
         if (this.kap[i] < -0.10) {
           tb *= Math.max(0.15, Math.min(1, 1 - (-this.kap[i] - 0.10) / 0.10));
           absAny = 1;
@@ -310,7 +318,7 @@ export class Car {
     this.psi += this.r * dt;
 
     if (this.shift_lock > 0) this.shift_lock -= dt;
-    if (this.shift_t <= 0 && this.shift_lock <= 0) {
+    if (this.shift_t <= 0 && this.shift_lock <= 0 && !burnout) {   // no upshift while the tyres are spinning
       if (this.rpm > this.SHIFT_UP && this.gear < this.GEARS.length) { this.gear++; this.shift_t = 0.24; this.shift_lock = 1.1; }
       else if (this.rpm < this.SHIFT_DOWN && this.gear > 1) { this.gear--; this.shift_t = 0.24; this.shift_lock = 1.1; }
     }
@@ -346,7 +354,7 @@ export class Car {
       beta: Math.atan2(this.v, Math.max(Math.abs(this.u), 0.5)) * 180 / Math.PI,
       spin: this.spin, steerAngle: this.steer,
       gear: this.gear, rpm: this.rpm,
-      tipped: this.tipped, mflow: this.mflow,
+      tipped: this.tipped, mflow: this.mflow, burnout: this.burnout,
     };
   }
 }
