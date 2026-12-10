@@ -51,7 +51,7 @@ class PuffSystem {
         void main() {
           vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * (300.0 / -mv.z);
+          gl_PointSize = aSize * (430.0 / -mv.z);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
@@ -102,7 +102,7 @@ class PuffSystem {
       vel[i * 3 + 2] = vel[i * 3 + 2] * drag + 0.55 * dt;
       size[i] += grow[i] * dt;
       // fade in fast, out slow
-      alpha[i] = k < 0.08 ? (k / 0.08) * 0.85 : 0.85 * Math.pow(1 - (k - 0.08) / 0.92, 1.4);
+      alpha[i] = k < 0.08 ? (k / 0.08) * 0.93 : 0.93 * Math.pow(1 - (k - 0.08) / 0.92, 1.4);
     }
     this.geo.attributes.position.needsUpdate = true;
     this.geo.attributes.aSize.needsUpdate = true;
@@ -114,7 +114,7 @@ export class Smoke {
   constructor(scene) {
     const tex = softTexture();
     // 1100 tyre puffs is enough for a continuous trail at 60 fps on a phone
-    this.tyre = new PuffSystem({ count: 1100, color: 0xf4f4f6, texture: tex, opacity: 0.95 });
+    this.tyre = new PuffSystem({ count: 1700, color: 0xf4f4f6, texture: tex, opacity: 0.95 });
     this.exhaust = new PuffSystem({ count: 160, color: 0x2a2a2e, texture: tex, opacity: 0.55 });
     scene.add(this.tyre.points);
     scene.add(this.exhaust.points);
@@ -180,7 +180,7 @@ export class Smoke {
         const vy = (Math.random() - 0.5) * 0.5;
         this.tyre.emit(px + jx, 0.10 + Math.random() * 0.10, -(py + jy),
           vx, 0.35 + Math.random() * 0.4, -vy,
-          0.30 + Math.random() * 0.16, 1.3 + Math.random() * 1.1, 0.55 + 0.5 * frac);
+          0.36 + Math.random() * 0.18, 1.5 + Math.random() * 1.2, 0.70 + 0.6 * frac);
       }
     }
     this.stats.tyreRate = totalRate;
