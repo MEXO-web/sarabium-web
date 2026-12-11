@@ -1,0 +1,6 @@
+*.pkl
+zb.jpg
+h_*.jpg
+*.tar.gz
+work/
+__pycache__/
