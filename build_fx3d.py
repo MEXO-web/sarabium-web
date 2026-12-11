@@ -1847,14 +1847,15 @@ print('street trees %d (of which %d octahedral in the driving corridor), palms %
 setL(6)
 _LPOLE=(0.205,0.210,0.215); _LHEAD=(0.790,0.765,0.705)
 _nlamp=0; _lamp_skip=0
-for tags,nds in ways:
+_LAMPX=[]   # every placed lamp: (way, part, side, x, y) - the wire pass hangs off these
+for _wi,(tags,nds) in enumerate(ways):
     if tags.get('highway') not in RW: continue
     _pts=[m(a_,b_) for a_,b_ in nds]
     if len(_pts)<2: continue
     _w=RW[tags['highway']]
     if _w<5.0: continue
     _cc=LineString(_pts).intersection(BIG)
-    for _part in ([_cc] if _cc.geom_type=='LineString' else list(getattr(_cc,'geoms',[]))):
+    for _pi,_part in enumerate([_cc] if _cc.geom_type=='LineString' else list(getattr(_cc,'geoms',[]))):
         _pl=list(_part.coords)
         if len(_pl)<2: continue
         _acc=0.0
@@ -1898,7 +1899,42 @@ for tags,nds in ways:
                      (_hc[0]+nrm[0]*0.30,_hc[1]+nrm[1]*0.30,6.79),
                      (_hc[0]+nrm[0]*0.30+u[0]*0.32,_hc[1]+nrm[1]*0.30+u[1]*0.32,6.79),
                      (_hc[0]-nrm[0]*0.30+u[0]*0.32,_hc[1]-nrm[1]*0.30+u[1]*0.32,6.79),_LHEAD)
+                _LAMPX.append((_wi,_pi,_side,float(_base[0]),float(_base[1])))
 print('street lamps %d placed, %d skipped'%(_nlamp-_lamp_skip,_lamp_skip),flush=True)
+
+# ---- overhead wires between the lamps that are already there ------------------------
+# The owner asked for these by name (اعمدة كهربا واسلاك) and they are the cheapest thing
+# in the file that makes the air over the street belong to a place rather than to a model:
+# no new poles, no new placement rule, every span starts and ends on a pole that already
+# survived the placement test. A wire is a vertical ribbon 0.06 m deep, so it faces the
+# driver coming down the street, which is the one view that matters.
+setL(6)
+_LW=(0.105,0.100,0.098)
+def _wire(x1,y1,x2,y2,z,sag,n=6,w=0.055,c=_LW):
+    dx=x2-x1; dy=y2-y1; L=math.hypot(dx,dy)
+    if L<1e-6: return 0
+    for i in range(n):
+        t0=i/float(n); t1=(i+1)/float(n)
+        z0=z-sag*4.0*t0*(1.0-t0); z1=z-sag*4.0*t1*(1.0-t1)
+        ax=x1+dx*t0; ay=y1+dy*t0; bx=x1+dx*t1; by=y1+dy*t1
+        quad((ax,ay,z0),(bx,by,z1),(bx,by,z1+w),(ax,ay,z0+w),c)
+    return 1
+_LGRP={}
+for _wi,_pi,_side,_lx,_ly in _LAMPX:
+    _LGRP.setdefault((_wi,_pi,_side),[]).append((_lx,_ly))
+_nspan=0; _nwire=0; _wlen=0.0
+for _k,_lst in _LGRP.items():
+    for _i in range(len(_lst)-1):
+        (x1,y1),(x2,y2)=_lst[_i],_lst[_i+1]
+        L=math.hypot(x2-x1,y2-y1)
+        if L>90.0: continue
+        _nspan+=1; _wlen+=L
+        # three conductors on every span, each with its own sag: one taut cable over a
+        # street reads as a wire, a loose bundle reads as a street that has been wired up
+        # three times by three different people, which is what this one is.
+        for _dz,_sf in ((0.00,1.00),(0.13,1.30),(0.26,0.80)):
+            _nwire+=_wire(x1,y1,x2,y2,7.02-_dz,min(1.10,0.011*L*_sf))
+print('overhead wires %d spans, %d wires, %.0f m of span'%(_nspan,_nwire,_wlen),flush=True)
 
 # ---- knee to shoulder height where a player actually looks --------------------------
 # The ground tone pass gave the open areas a colour; it did not give them a mass. The first
