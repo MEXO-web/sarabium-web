@@ -1,0 +1,709 @@
+"""Phase 1 at full scale: the whole 3 x 3 km blockout from the OSM street network.
+
+Same rules as the approved one-junction sample (sample.py), applied to every street in
+the box:
+  street wall of shopfronts 5-9 m wide, party wall to party wall, 3/4/5 storeys on 4.0 m
+  floors, stepped roof mass on ~45%, a 0.1 m floor reveal band 3 cm proud at each storey
+  line, a 2.2 x 1.0 door 2 cm proud of each shopfront
+  back row 4-6 storeys on 3.5 m floors, set back 24-30 m
+  setback towers 9-12 storeys
+  coastal road 21.0 m curb to curb = 2.5 parking + 4 x 3.5 lanes + 2.0 median, kerbs
+  inner streets at their OSM width class (14.0 / 13.0 for the two the owner named)
+  beach: 45 m sand slope, 5 m boardwalk, 4 m pavement, then the 21 m coast road
+  beach object massing: lifeguard towers, kiosks, umbrella discs
+
+The extract has no coastline and no building footprints, so the shoreline is authored
+here as a straight north-south line at COAST_X, west of the town core, and every building
+is generated along the street network rather than placed from a real footprint.
+
+Output: /tmp/grey/full.pkl, alpha.npy, sh.npy  and  work/full_blockout.glb
+"""
+import json, math, os, pickle, random, struct, sys, time
+import xml.etree.ElementTree as ET
+import numpy as np
+
+T0 = time.time()
+D = '/downloads/sarabium/'
+
+# --- owner numbers, every one a variable ------------------------------------
+ROAD_MAIN = 21.0; LANE_W = 3.5; PARK_W = 2.5; MEDIAN_W = 2.0
+ROAD_CROSS = 14.0; ROAD_CROSS2 = 13.0
+PAVE_MAIN = 4.0; PAVE_SHOP = 3.0
+KERB = 0.15
+BOARDWALK = 5.0; SAND_RUN = 45.0; SEA_Z = -2.00
+FLOOR_F = 4.0; FLOOR_B = 3.5
+DOOR_H = 2.2; DOOR_W = 1.0
+BAND_H = 0.10; BAND_P = 0.03
+COAST_X = float(os.environ.get('COAST_X', -650.0))   # waterline, sea to the west
+HALF = 1500.0
+RES = float(os.environ.get('SH_RES', 2.0))
+
+G1 = (0.355, 0.355, 0.360)   # asphalt
+G2 = (0.445, 0.438, 0.425)   # pavement, boardwalk, kerb, median
+G3 = (0.465, 0.452, 0.435)   # building mass
+G4 = (0.190, 0.190, 0.195)   # door opening
+G5 = (0.520, 0.490, 0.420)   # sand
+G6 = (0.230, 0.250, 0.310)   # car
+G7 = (0.700, 0.680, 0.620)   # mannequin
+G0 = (0.400, 0.398, 0.392)   # block interior ground
+G8 = (0.330, 0.322, 0.312)   # floor reveal band: same grey family, a shade darker so it
+                             # reads as a line at any angle, no material
+WATER = (0.120, 0.290, 0.430)
+COLS = [G0, G1, G2, G3, G4, G5, G6, G7, WATER, G8]
+
+V = []
+
+
+def tri(p0, p1, p2, col, a=1.0):
+    V.append((p0, p1, p2, col, a))
+
+
+def quad(p0, p1, p2, p3, col, a=1.0):
+    tri(p0, p1, p2, col, a); tri(p0, p2, p3, col, a)
+
+
+def box(x0, x1, y0, y1, z0, z1, col, bottom=False):
+    quad((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), col)
+    quad((x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1), col)
+    quad((x0, y0, z0), (x0, y1, z0), (x0, y1, z1), (x0, y0, z1), col)
+    quad((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1), col)
+    quad((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), col)
+    if bottom:
+        quad((x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), col)
+
+
+# --- frame -------------------------------------------------------------------
+f = json.load(open(D + 'frame_fx.json'))
+S, N, Wl, El = f['S'], f['N'], f['W'], f['E']
+MX = 111320 * math.cos(math.radians((N + S) / 2)); MY = 110574
+CX, CY = 405.60, 1089.50          # box centre, metres from the frame's SW corner
+
+
+def M(la, lo):
+    return ((lo - Wl) * MX - CX, (la - S) * MY - CY)
+
+
+root = ET.parse(D + 'osm_3km.osm').getroot()
+nodes = {n.get('id'): (float(n.get('lat')), float(n.get('lon'))) for n in root.findall('node')}
+CLS = {'secondary': (14.0, PAVE_SHOP), 'tertiary': (14.0, PAVE_SHOP),
+       'residential': (13.0, 2.5), 'unclassified': (13.0, 2.5), 'service': (6.0, 2.0)}
+ways = []
+for w in root.findall('way'):
+    t = {c.get('k'): c.get('v') for c in w.findall('tag')}
+    h = t.get('highway')
+    if h not in CLS:
+        continue
+    p = [M(*nodes[r.get('ref')]) for r in w.findall('nd') if r.get('ref') in nodes]
+    if len(p) < 2:
+        continue
+    ways.append((h, p))
+
+# --- authored shoreline sections, measured east from the waterline ------------
+SAND_X0 = COAST_X; SAND_X1 = COAST_X + SAND_RUN
+BW_X0 = SAND_X1; BW_X1 = BW_X0 + BOARDWALK
+PW_X0 = BW_X1; PW_X1 = PW_X0 + PAVE_MAIN
+RM_X0 = PW_X1; RM_X1 = RM_X0 + ROAD_MAIN
+PE_X0 = RM_X1; PE_X1 = PE_X0 + PAVE_SHOP
+FRONT_X = PE_X1
+MED_X0 = RM_X0 + PARK_W + 2 * LANE_W; MED_X1 = MED_X0 + MEDIAN_W
+assert abs((RM_X1 - RM_X0) - (2 * PARK_W + 4 * LANE_W + MEDIAN_W)) < 1e-6
+
+# --- clip every OSM segment to the land side of the frontage line ------------
+def clip_x(a, b, xmin):
+    """Keep the part of a-b east of xmin; None if wholly west."""
+    if a[0] < xmin and b[0] < xmin:
+        return None
+    if a[0] >= xmin and b[0] >= xmin:
+        return (a, b)
+    t = (xmin - a[0]) / (b[0] - a[0])
+    c = (xmin, a[1] + (b[1] - a[1]) * t)
+    return (c, b) if a[0] < xmin else (a, c)
+
+
+def inbox(p):
+    return -HALF <= p[0] <= HALF and -HALF <= p[1] <= HALF
+
+
+segs = []          # (class, width, pave, a, b)
+for wi, (h, p) in enumerate(ways):
+    wdt, pave = CLS[h]
+    for i in range(len(p) - 1):
+        a, b = p[i], p[i + 1]
+        if not (inbox(a) or inbox(b)):
+            continue
+        cl = clip_x(a, b, FRONT_X)
+        if cl is None:
+            continue
+        a, b = cl
+        # trim to the box
+        if math.dist(a, b) < 4.0:
+            continue
+        segs.append([h, wdt, pave, np.array(a, float), np.array(b, float), wi])
+
+print("roads: %d ways, %d segments after clipping to land, %.0f m" % (
+    len(ways), len(segs), sum(math.dist(s[3], s[4]) for s in segs)))
+
+# --- spatial grid of road centrelines, for corridor and overlap tests --------
+CELL = 25.0
+road_grid = {}
+for idx, (h, wdt, pave, a, b, wi) in enumerate(segs):
+    L = math.dist(a, b)
+    steps = max(1, int(L / CELL) + 1)
+    for k in range(steps + 1):
+        p = a + (b - a) * (k / steps)
+        road_grid.setdefault((int(p[0] // CELL), int(p[1] // CELL)), []).append(idx)
+shop_grid = {}
+
+
+def road_margin(p, skip=None, skip_way=None):
+    """Clearance from p to the nearest road corridor (centreline minus its own half width
+    and pavement). Negative means p is inside a corridor."""
+    cx, cy = int(p[0] // CELL), int(p[1] // CELL)
+    seen = set()
+    best = 1e9
+    for i in range(cx - 2, cx + 3):
+        for j in range(cy - 2, cy + 3):
+            for idx in road_grid.get((i, j), ()):
+                if idx in seen or idx == skip or (skip_way is not None and segs[idx][5] == skip_way):
+                    continue
+                seen.add(idx)
+                h, wdt, pave, a, b, wi2 = segs[idx]
+                ab = b - a; L2 = float(ab @ ab)
+                t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, float((p - a) @ ab) / L2))
+                m = math.dist(p, a + ab * t) - (wdt / 2 + pave)
+                if m < best:
+                    best = m
+    return best
+
+
+def near_road(p, r, skip=None, skip_way=None):
+    """True if p is within r of any road centreline, ignoring segment `skip` and every
+    segment of way `skip_way`."""
+    cx, cy = int(p[0] // CELL), int(p[1] // CELL)
+    seen = set()
+    for i in range(cx - 2, cx + 3):
+        for j in range(cy - 2, cy + 3):
+            for idx in road_grid.get((i, j), ()):
+                if idx in seen or idx == skip or (skip_way is not None and segs[idx][5] == skip_way):
+                    continue
+                seen.add(idx)
+                h, wdt, pave, a, b, wi2 = segs[idx]
+                ab = b - a; L2 = float(ab @ ab)
+                t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, float((p - a) @ ab) / L2))
+                if math.dist(p, a + ab * t) < r:
+                    return True
+    return False
+
+
+TOL = 0.6
+
+
+def box_hits(bb):
+    """True if the axis-aligned box bb overlaps a placed mass by more than TOL."""
+    x0, y0, x1, y1 = bb
+    for i in range(int(x0 // CELL) - 1, int(x1 // CELL) + 2):
+        for j in range(int(y0 // CELL) - 1, int(y1 // CELL) + 2):
+            for ob in shop_grid.get((i, j), ()):
+                if (min(x1, ob[2]) - max(x0, ob[0]) > TOL and
+                        min(y1, ob[3]) - max(y0, ob[1]) > TOL):
+                    return True
+    return False
+
+
+def add_shop(bb):
+    x0, y0, x1, y1 = bb
+    for i in range(int(x0 // CELL), int(x1 // CELL) + 1):
+        for j in range(int(y0 // CELL), int(y1 // CELL) + 1):
+            shop_grid.setdefault((i, j), []).append(bb)
+
+
+def flatgrid(x0, x1, y0, y1, z, col, step=40.0, a=1.0):
+    """Tiled so no single quad covers the whole frame: the renderer drops triangles whose
+    screen bounding box is huge, which is what made the first full-scale frames empty."""
+    nx = max(1, int(round((x1 - x0) / step))); ny = max(1, int(round((y1 - y0) / step)))
+    for i in range(nx):
+        xa = x0 + (x1 - x0) * i / nx; xb = x0 + (x1 - x0) * (i + 1) / nx
+        for j in range(ny):
+            ya = y0 + (y1 - y0) * j / ny; yb = y0 + (y1 - y0) * (j + 1) / ny
+            quad((xa, ya, z), (xb, ya, z), (xb, yb, z), (xa, yb, z), col, a)
+
+
+# --- ground, sea, sand, boardwalk -------------------------------------------
+# land: one quad from the sand top east to the box edge
+flatgrid(SAND_X1, HALF, -HALF, HALF, 0.0, G0, 50.0)
+# sand slope: SEA_Z at the waterline up to kerb level at the boardwalk
+nsl = int(2 * HALF / 6.0)
+for i in range(nsl):
+    ya = -HALF + 2 * HALF * i / nsl; yb = -HALF + 2 * HALF * (i + 1) / nsl
+    quad((SAND_X0, ya, SEA_Z), (SAND_X1, ya, KERB), (SAND_X1, yb, KERB), (SAND_X0, yb, SEA_Z), G5)
+quad((SAND_X0, -HALF, SEA_Z), (SAND_X0, HALF, SEA_Z), (SAND_X0, HALF, SEA_Z), (SAND_X0, -HALF, SEA_Z), G5)
+# sea floor west of the waterline
+flatgrid(-HALF, SAND_X0, -HALF, HALF, SEA_Z, G5, 60.0)
+# boardwalk and beach-side pavement, continuous
+flatgrid(BW_X0, BW_X1, -HALF, HALF, KERB, G2, 40.0)
+flatgrid(PW_X0, PW_X1, -HALF, HALF, KERB, G2, 40.0)
+
+# --- coastal road: 21.0 m with a reserved median, broken at each junction ----
+flatgrid(RM_X0, RM_X1, -HALF, HALF, 0.0, G1, 30.0)
+flatgrid(PE_X0, PE_X1, -HALF, HALF, KERB, G2, 40.0)
+for xk in (RM_X0, RM_X1):
+    for i in range(int(2 * HALF / 40.0)):
+        ya = -HALF + 2 * HALF * i / int(2 * HALF / 40.0); yb = -HALF + 2 * HALF * (i + 1) / int(2 * HALF / 40.0)
+        quad((xk, ya, 0.0), (xk, ya, KERB), (xk, yb, KERB), (xk, yb, 0.0), G2)
+
+# junction mouths on the coast road: where an OSM segment reaches the frontage
+mouths = []
+for h, wdt, pave, a, b, wi in segs:
+    for p in (a, b):
+        if p[0] < FRONT_X + 1.0:
+            mouths.append(p[1])
+mouths = sorted(mouths)
+merged = []
+for y in mouths:
+    if not merged or y - merged[-1][1] > 12.0:
+        merged.append([y, y])
+    else:
+        merged[-1][1] = y
+edges = [-HALF] + [v for m in merged for v in (m[0] - 8.0, m[1] + 8.0)] + [HALF]
+for i in range(0, len(edges) - 1, 2):
+    ya, yb = edges[i], edges[i + 1]
+    if yb - ya > 1.0:
+        box(MED_X0, MED_X1, ya, yb, 0.0, KERB, G2)
+print("coast road junctions (T mouths): %d" % len(merged))
+
+# --- road ribbons ------------------------------------------------------------
+RT = 0.0
+for n, (h, wdt, pave, a, b, wi) in enumerate(segs):
+    d = b - a; L = math.dist(a, b)
+    if L < 1e-6:
+        continue
+    u = d / L; nx, ny = -u[1], u[0]
+    hw = wdt / 2
+    za = 0.0
+    zk = KERB + 1e-4 * (n % 5)          # keeps coplanar pavement strips from fighting
+    # carriageway
+    quad((a[0] - nx * hw, a[1] - ny * hw, za), (b[0] - nx * hw, b[1] - ny * hw, za),
+         (b[0] + nx * hw, b[1] + ny * hw, za), (a[0] + nx * hw, a[1] + ny * hw, za), G1)
+    for s in (-1, 1):
+        o0 = s * hw; o1 = s * (hw + pave)
+        quad((a[0] + nx * o0, a[1] + ny * o0, zk), (b[0] + nx * o0, b[1] + ny * o0, zk),
+             (b[0] + nx * o1, b[1] + ny * o1, zk), (a[0] + nx * o1, a[1] + ny * o1, zk), G2)
+        quad((a[0] + nx * o0, a[1] + ny * o0, 0.0), (b[0] + nx * o0, b[1] + ny * o0, 0.0),
+             (b[0] + nx * o0, b[1] + ny * o0, zk), (a[0] + nx * o0, a[1] + ny * o0, zk), G2)
+
+# --- street wall along every street, both sides ------------------------------
+rng = random.Random(20261212)
+shops = 0; bands = 0; roofs = 0; rejected = 0; doors = 0
+R_ = {'front': 0, 'road': 0, 'box': 0}
+CLEAR = 5.0
+
+
+def shop_box(fx, fy, ux, uy, w, depth, nf):
+    """One shopfront: frontage from (fx,fy) along u for w, depth away from the road,
+    party wall to party wall, with the storey bands and a door."""
+    global shops, bands, roofs, doors
+    nx, ny = -uy, ux
+    px, py = fx + nx * depth, fy + ny * depth
+    h = nf * FLOOR_F
+    q = [(fx, fy), (fx + ux * w, fy + uy * w), (px + ux * w, py + uy * w), (px, py)]
+    # body: the front wall is split around the door opening, then three plain walls
+    dl = w / 2 - DOOR_W / 2; dr = w / 2 + DOOR_W / 2
+    for (t0, t1) in ((0.0, dl), (dr, w)):
+        ax, ay = fx + ux * t0, fy + uy * t0
+        bx, by = fx + ux * t1, fy + uy * t1
+        quad((ax, ay, 0.0), (bx, by, 0.0), (bx, by, h), (ax, ay, h), G3)
+    a0 = (fx + ux * dl, fy + uy * dl); a1 = (fx + ux * dr, fy + uy * dr)
+    quad((a0[0], a0[1], KERB + DOOR_H), (a1[0], a1[1], KERB + DOOR_H),
+         (a1[0], a1[1], h), (a0[0], a0[1], h), G3)
+    for i in range(1, 4):
+        x0, y0 = q[i]; x1, y1 = q[(i + 1) % 4]
+        quad((x0, y0, 0.0), (x1, y1, 0.0), (x1, y1, h), (x0, y0, h), G3)
+    d0 = 0.15
+    bl = (a0[0] + nx * d0, a0[1] + ny * d0); br = (a1[0] + nx * d0, a1[1] + ny * d0)
+    quad((a0[0], a0[1], KERB), (bl[0], bl[1], KERB),
+         (bl[0], bl[1], KERB + DOOR_H), (a0[0], a0[1], KERB + DOOR_H), G4)
+    quad((a1[0], a1[1], KERB), (br[0], br[1], KERB),
+         (br[0], br[1], KERB + DOOR_H), (a1[0], a1[1], KERB + DOOR_H), G4)
+    quad((a0[0], a0[1], KERB + DOOR_H), (a1[0], a1[1], KERB + DOOR_H),
+         (br[0], br[1], KERB + DOOR_H), (bl[0], bl[1], KERB + DOOR_H), G4)
+    quad((bl[0], bl[1], KERB), (br[0], br[1], KERB),
+         (br[0], br[1], KERB + DOOR_H), (bl[0], bl[1], KERB + DOOR_H), G4)
+    quad((q[0][0], q[0][1], h), (q[1][0], q[1][1], h), (q[2][0], q[2][1], h), (q[3][0], q[3][1], h), G3)
+    shops += 1
+    # stepped roof mass on ~45%
+    if rng.random() < 0.45:
+        e = min(2.0, w * 0.25, depth * 0.2)
+        rh = rng.choice([1.2, 2.4, 3.6])
+        r = [(fx + ux * e + nx * e, fy + uy * e + ny * e),
+             (fx + ux * (w - e) + nx * e, fy + uy * (w - e) + ny * e),
+             (fx + ux * (w - e) + nx * (depth - e), fy + uy * (w - e) + ny * (depth - e)),
+             (fx + ux * e + nx * (depth - e), fy + uy * e + ny * (depth - e))]
+        for i in range(4):
+            x0, y0 = r[i]; x1, y1 = r[(i + 1) % 4]
+            quad((x0, y0, h), (x1, y1, h), (x1, y1, h + rh), (x0, y0, h + rh), G3)
+        quad((r[0][0], r[0][1], h + rh), (r[1][0], r[1][1], h + rh),
+             (r[2][0], r[2][1], h + rh), (r[3][0], r[3][1], h + rh), G3)
+        roofs += 1
+    # floor reveal band at each storey line: 0.1 m tall, 3 cm proud, front and top only
+    for k in range(1, nf):
+        z = k * FLOOR_F
+        ax, ay = fx - nx * BAND_P, fy - ny * BAND_P
+        bx, by = ax + ux * w, ay + uy * w
+        quad((ax, ay, z - BAND_H / 2), (bx, by, z - BAND_H / 2),
+             (bx, by, z + BAND_H / 2), (ax, ay, z + BAND_H / 2), G8)
+        quad((ax, ay, z + BAND_H / 2), (bx, by, z + BAND_H / 2),
+             (fx + ux * w, fy + uy * w, z + BAND_H / 2), (fx, fy, z + BAND_H / 2), G8)
+        bands += 1
+    doors += 1
+
+
+BLOCK_BB = []          # (x0,y0,x1,y1,height) for the height field
+for si, (h, wdt, pave, a, b, wi) in enumerate(segs):
+    d = b - a; L = math.dist(a, b)
+    u = d / L; nx, ny = -u[1], u[0]
+    for sgn in (-1, 1):
+        off = sgn * (wdt / 2 + pave)
+        A = a + np.array([nx, ny]) * off
+        t = 1.0
+        while t < L - 2.5:
+            w = rng.uniform(5.0, 9.0)
+            if t + w > L - 0.5:
+                w = L - 0.5 - t
+                if w < 2.5:
+                    break
+            fx, fy = A[0] + u[0] * t, A[1] + u[1] * t
+            placed = False
+            for depth in (rng.uniform(11.0, 15.0), 8.0, 6.0, 4.0):
+                corners = [(fx, fy), (fx + u[0] * w, fy + u[1] * w),
+                           (fx + u[0] * w - nx * depth, fy + u[1] * w - ny * depth),
+                           (fx - nx * depth, fy - ny * depth)]
+                if min(c[0] for c in corners) <= FRONT_X + 0.5:
+                    R_['front'] += 1
+                    continue
+                if min(road_margin(c, skip=si, skip_way=wi) for c in corners) < 0.05:
+                    R_['road'] += 1
+                    continue
+                bb = (min(c[0] for c in corners), min(c[1] for c in corners),
+                      max(c[0] for c in corners), max(c[1] for c in corners))
+                if box_hits(bb):
+                    R_['box'] += 1
+                    continue
+                placed = True
+                break
+            if not placed:
+                rejected += 1
+                t += w
+                continue
+            add_shop(bb)
+            nf = rng.choice([3, 4, 4, 5, 5, 3])
+            shop_box(fx, fy, u[0], u[1], w, depth, nf)
+            BLOCK_BB.append(bb + (nf * FLOOR_F,))
+            t += w
+
+# --- street wall along the authored coast road: the beachfront frontage ------
+# The OSM roads stop at the frontage line, so without this the coast road has no
+# buildings on it and the beachfront reads as empty ground.
+ys = -HALF + 6.0
+while ys < HALF - 8.0:
+    w = rng.uniform(5.0, 9.0)
+    if ys + w > HALF - 6.0:
+        w = HALF - 6.0 - ys
+        if w < 4.0:
+            break
+    if any(m[0] - 9.0 < ys + w and ys < m[1] + 9.0 for m in merged):
+        ys += w
+        continue
+    depth = rng.uniform(11.0, 15.0)
+    bb = (FRONT_X, ys, FRONT_X + depth, ys + w)
+    if box_hits(bb):
+        ys += w
+        continue
+    add_shop(bb)
+    nf = rng.choice([3, 4, 4, 5, 5, 3])
+    shop_box(FRONT_X, ys + w, 0.0, -1.0, w, depth, nf)
+    BLOCK_BB.append(bb + (nf * FLOOR_F,))
+    ys += w
+print("coast frontage built to y %.0f" % ys)
+
+print("reject reasons", R_)
+print("street wall: %d shopfronts, %d storey bands, %d stepped roofs, %d doors, %d rejected" % (
+    shops, bands, roofs, doors, rejected))
+
+# --- back row behind the street wall ----------------------------------------
+back = 0
+for h, wdt, pave, a, b, wi in segs:
+    d = b - a; L = math.dist(a, b)
+    u = d / L; nx, ny = -u[1], u[0]
+    if L < 40.0:
+        continue
+    for s in (-1, 1):
+        t = 0.0
+        while t < L - 20.0:
+            w = rng.uniform(14.0, 26.0)
+            if t + w > L:
+                break
+            off = s * (wdt / 2 + pave + rng.uniform(24.0, 30.0))
+            fx = a[0] + u[0] * t + nx * off; fy = a[1] + u[1] * t + ny * off
+            depth = rng.uniform(14.0, 22.0)
+            corners = [(fx, fy), (fx + u[0] * w, fy + u[1] * w),
+                       (fx + u[0] * w - nx * depth, fy + u[1] * w - ny * depth),
+                       (fx - nx * depth, fy - ny * depth)]
+            bb = (min(c[0] for c in corners), min(c[1] for c in corners),
+                  max(c[0] for c in corners), max(c[1] for c in corners))
+            hgt = rng.choice([4, 5, 6]) * FLOOR_B
+            if (min(c[0] for c in corners) > FRONT_X + 20.0 and not near_road((fx, fy), 9.0)
+                    and not box_hits(bb)):
+                add_shop(bb)
+                BLOCK_BB.append(bb + (hgt,))
+                hgt = rng.choice([4, 5, 6]) * FLOOR_B
+                for i in range(4):
+                    x0, y0 = corners[i]; x1, y1 = corners[(i + 1) % 4]
+                    quad((x0, y0, 0.0), (x1, y1, 0.0), (x1, y1, hgt), (x0, y0, hgt), G3)
+                quad((corners[0][0], corners[0][1], hgt), (corners[1][0], corners[1][1], hgt),
+                     (corners[2][0], corners[2][1], hgt), (corners[3][0], corners[3][1], hgt), G3)
+                back += 1
+            t += w + rng.uniform(2.0, 5.0)
+print("back row: %d masses" % back)
+
+# --- setback towers ---------------------------------------------------------
+tw = 0
+for h, wdt, pave, a, b, wi in segs:
+    if h not in ('secondary', 'tertiary'):
+        continue
+    d = b - a; L = math.dist(a, b)
+    u = d / L; nx, ny = -u[1], u[0]
+    t = L * 0.5
+    off = wdt / 2 + pave + rng.uniform(45.0, 62.0)
+    fx = a[0] + u[0] * t + nx * off; fy = a[1] + u[1] * t + ny * off
+    w2, d2 = rng.uniform(16.0, 24.0), rng.uniform(16.0, 24.0)
+    hgt = rng.choice([9, 10, 11, 12]) * FLOOR_B
+    corners = [(fx, fy), (fx + u[0] * w2, fy + u[1] * w2),
+               (fx + u[0] * w2 - nx * d2, fy + u[1] * w2 - ny * d2), (fx - nx * d2, fy - ny * d2)]
+    if min(c[0] for c in corners) < FRONT_X + 30:
+        continue
+    bb = (min(c[0] for c in corners), min(c[1] for c in corners),
+          max(c[0] for c in corners), max(c[1] for c in corners))
+    if near_road((fx, fy), 10.0) or box_hits(bb):
+        continue
+    add_shop(bb)
+    BLOCK_BB.append(bb + (hgt,))
+    for i in range(4):
+        x0, y0 = corners[i]; x1, y1 = corners[(i + 1) % 4]
+        quad((x0, y0, 0.0), (x1, y1, 0.0), (x1, y1, hgt), (x0, y0, hgt), G3)
+    quad((corners[0][0], corners[0][1], hgt), (corners[1][0], corners[1][1], hgt),
+         (corners[2][0], corners[2][1], hgt), (corners[3][0], corners[3][1], hgt), G3)
+    tw += 1
+print("towers: %d" % tw)
+
+
+# --- block interiors: no bare ground at aerial distance ---------------------
+GC = 4.0
+GN = int(2 * HALF / GC)
+corr = np.zeros((GN, GN), bool)
+for h, wdt, pave, a, b, wi in segs:
+    r = wdt / 2 + pave + 0.6
+    i0 = max(0, int((min(a[0], b[0]) - r + HALF) / GC)); i1 = min(GN - 1, int((max(a[0], b[0]) + r + HALF) / GC))
+    j0 = max(0, int((min(a[1], b[1]) - r + HALF) / GC)); j1 = min(GN - 1, int((max(a[1], b[1]) + r + HALF) / GC))
+    if i1 < i0 or j1 < j0:
+        continue
+    X = (np.arange(i0, i1 + 1) + 0.5) * GC - HALF
+    Y = (np.arange(j0, j1 + 1) + 0.5) * GC - HALF
+    GX, GY = np.meshgrid(X, Y)
+    ab = b - a; L2 = float(ab @ ab)
+    t = np.clip(((GX - a[0]) * ab[0] + (GY - a[1]) * ab[1]) / max(L2, 1e-9), 0.0, 1.0)
+    d = np.hypot(GX - (a[0] + ab[0] * t), GY - (a[1] + ab[1] * t))
+    corr[j0:j1 + 1, i0:i1 + 1] |= (d < r)
+print("street corridor covers %.0f%% of the box" % (100.0 * corr.mean()))
+
+filled = 0
+STEP = 14.0
+x = -HALF + 7.0
+while x < HALF - 4.0:
+    y = -HALF + 7.0
+    while y < HALF - 4.0:
+        i = int((x + HALF) / GC); j = int((y + HALF) / GC)
+        if x > FRONT_X + 7.0 and not corr[j, i]:
+            edge = corr[max(0, j - 3):j + 4, max(0, i - 3):i + 4].any()
+            bw = 12.0
+            bb = (x - bw / 2, y - bw / 2, x + bw / 2, y + bw / 2)
+            if not box_hits(bb):
+                hgt = rng.choice([4, 5, 6]) * FLOOR_B if edge else rng.choice([2, 3, 3]) * FLOOR_B
+                add_shop(bb)
+                box(bb[0], bb[2], bb[1], bb[3], 0.0, hgt, G3)
+                BLOCK_BB.append(bb + (hgt,))
+                filled += 1
+        y += STEP
+    x += STEP
+print("block interiors: %d boxes" % filled)
+
+# --- beach object massing along the authored shore --------------------------
+def sand_z(x):
+    return KERB + (SEA_Z - KERB) * (SAND_X1 - x) / SAND_RUN
+
+
+def lifeguard(cx, cy):
+    z0 = sand_z(cx)
+    for sx in (-1.2, 1.2):
+        for sy in (-1.2, 1.2):
+            box(cx + sx - 0.15, cx + sx + 0.15, cy + sy - 0.15, cy + sy + 0.15, z0, z0 + 2.5, G3)
+    box(cx - 1.6, cx + 1.6, cy - 1.6, cy + 1.6, z0 + 2.5, z0 + 2.75, G3)
+    box(cx - 1.4, cx + 1.4, cy - 1.4, cy + 1.4, z0 + 2.75, z0 + 5.15, G3)
+    box(cx - 1.7, cx + 1.7, cy - 1.7, cy + 1.7, z0 + 5.15, z0 + 5.35, G3)
+
+
+def kiosk(cx, cy, w=3.0, d=2.5, h=2.8):
+    z0 = sand_z(cx)
+    box(cx - w / 2, cx + w / 2, cy - d / 2, cy + d / 2, z0, z0 + h, G3)
+    box(cx - w / 2 - 0.25, cx + w / 2 + 0.25, cy - d / 2 - 0.25, cy + d / 2 + 0.25,
+        z0 + h, z0 + h + 0.15, G3)
+
+
+def umbrella(cx, cy, dia=2.4, n=12, z_under=2.2, pole_r=0.05):
+    """A flat disc at 2.4 m diameter on a thin pole, canopy underside at 2.2 m above the
+    sand. A disc lying on the sand reads as a stain; lifted on a pole it reads as an object."""
+    z0 = sand_z(cx); zc = z0 + z_under
+    for i in range(4):
+        a = 2 * math.pi * i / 4; b = 2 * math.pi * (i + 1) / 4
+        quad((cx + pole_r * math.cos(a), cy + pole_r * math.sin(a), z0),
+             (cx + pole_r * math.cos(b), cy + pole_r * math.sin(b), z0),
+             (cx + pole_r * math.cos(b), cy + pole_r * math.sin(b), zc),
+             (cx + pole_r * math.cos(a), cy + pole_r * math.sin(a), zc), G3)
+    pts = [(cx + dia / 2 * math.cos(2 * math.pi * i / n), cy + dia / 2 * math.sin(2 * math.pi * i / n))
+           for i in range(n)]
+    for i in range(n):
+        a = pts[i]; b = pts[(i + 1) % n]
+        tri((cx, cy, zc + 0.35), (a[0], a[1], zc), (b[0], b[1], zc), G2)
+
+
+nl = 0; nk = 0; nu = 0
+y = -HALF + 40.0
+while y < HALF - 40.0:
+    lifeguard(SAND_X1 - 12.0, y); nl += 1
+    y += 350.0
+y = -HALF + 90.0
+while y < HALF - 90.0:
+    kiosk(SAND_X1 - 3.5, y); nk += 1
+    y += 180.0
+for uy in [-HALF + 150.0 + i * 260.0 for i in range(11)]:
+    for k in range(4):
+        for j in range(5):
+            umbrella(SAND_X1 - 22.0 - k * 6.0, uy + j * 3.5)
+            nu += 1
+print("beach: %d lifeguard towers, %d kiosks, %d umbrella discs" % (nl, nk, nu))
+
+# --- one mannequin on the pavement of the coast road, for the street frame ---
+MAN = 1.80
+MY_ = 40.0
+mx_, my_ = PE_X0 + 1.5, MY_
+box(mx_ - 0.21, mx_ + 0.21, my_ - 0.13, my_ + 0.13, KERB, KERB + 1.50, G7)
+box(mx_ - 0.10, mx_ + 0.10, my_ - 0.10, my_ + 0.10, KERB + 1.56, KERB + MAN, G7)
+
+# --- water plane, drawn last, translucent -----------------------------------
+flatgrid(-HALF, SAND_X0, -HALF, HALF, SEA_Z + 0.02, WATER, 120.0, 0.45)
+
+T1 = time.time()
+ALPHA = np.array([v[4] for v in V], np.float32)
+print("triangles %d  (built in %.1f s)" % (len(V), T1 - T0))
+
+# --- sun visibility: a world height field, marched toward the sun -----------
+L = np.array([float(x) for x in os.environ.get('SUN', '-0.923,-0.081,0.375').split(',')])
+L = L / np.linalg.norm(L)
+P = np.array([[t[0], t[1], t[2]] for t in V], float)
+HCELL = 2.0
+HX0 = -HALF - 10.0
+HW = int((2 * HALF + 20) / HCELL) + 1
+H = np.zeros((HW, HW), np.float32)
+for (x0, y0, x1, y1, hh) in BLOCK_BB:
+    i0_ = max(0, int((x0 - HX0) / HCELL)); i1_ = min(HW - 1, int((x1 - HX0) / HCELL))
+    j0_ = max(0, int((y0 - HX0) / HCELL)); j1_ = min(HW - 1, int((y1 - HX0) / HCELL))
+    if i1_ >= i0_ and j1_ >= j0_:
+        sl = H[j0_:j1_ + 1, i0_:i1_ + 1]
+        np.maximum(sl, hh, out=sl)
+print("height field %dx%d at %.1f m, max %.0f m" % (HW, HW, HCELL, float(H.max())))
+
+nrm = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+nl = np.linalg.norm(nrm, axis=1); nl[nl < 1e-12] = 1.0
+nz = np.abs(nrm[:, 2] / nl)
+SH = np.ones(len(V), np.float32)
+C = P.mean(1)
+for t in np.arange(2.0, 84.0, 2.0):
+    px = C[:, 0] + L[0] * t; py = C[:, 1] + L[1] * t; pz = C[:, 2] + L[2] * t
+    i = ((px - HX0) / HCELL).astype(np.int32); j = ((py - HX0) / HCELL).astype(np.int32)
+    ok = (i >= 0) & (i < HW) & (j >= 0) & (j < HW)
+    hh = np.zeros(len(V), np.float32)
+    hh[ok] = H[j[ok], i[ok]]
+    blocked = ok & (hh > pz + 0.5) & (nz > 0.8)
+    SH[blocked] = 0.0
+print("shadowed %d of %d (%.0f%%); vertical faces left lit" % ((SH == 0).sum(), len(SH), 100 * (SH == 0).mean()))
+
+os.makedirs('/tmp/grey', exist_ok=True)
+T = {0: [(v[0], v[1], v[2], v[3]) for v in V]}
+pickle.dump(T, open('/tmp/grey/full.pkl', 'wb'), protocol=4)
+np.save('/tmp/grey/full_alpha.npy', ALPHA)
+np.save('/tmp/grey/full_sh.npy', SH)
+print("built in %.1f s total" % (time.time() - T0))
+
+# --- GLB -------------------------------------------------------------------
+def write_glb(path, P, N, C, ALPHA):
+    """One indexed mesh per colour group, flat normals."""
+    tri_n = N / np.maximum(1e-9, np.linalg.norm(N, axis=1, keepdims=True))
+    pos = P.reshape(-1, 3)
+    key = np.round(pos * 100.0).astype(np.int64)
+    uniq, inv = np.unique(key, axis=0, return_inverse=True)
+    Vp = (uniq / 100.0).astype(np.float32)
+    Vn = np.zeros_like(Vp)
+    idx_all = inv.reshape(-1, 3).astype(np.uint32)
+    ckey = [tuple(round(c, 3) for c in col) for col in COLS]
+    cidx = np.array([ckey.index(tuple(round(c, 3) for c in t[3])) for t in V], np.int32)
+    groups = []
+    for gi, col in enumerate(COLS):
+        sel = np.where(cidx == gi)[0]
+        if len(sel) == 0:
+            continue
+        tri = idx_all[sel]
+        used = np.unique(tri)
+        remap = np.full(len(Vp), -1, np.int64); remap[used] = np.arange(len(used))
+        groups.append((col, Vp[used], Vn[used], remap[tri].astype(np.uint32)))
+    bin_parts = []; views = []; accessors = []; meshes = []
+    off = 0
+    def push(arr, target=None, acc_type=None, comp=None, count=None, mn=None, mx=None):
+        nonlocal off
+        b = arr.tobytes()
+        pad = (-len(b)) % 4
+        bin_parts.append(b + b'\0' * pad)
+        views.append({'buffer': 0, 'byteOffset': off, 'byteLength': len(b), **({'target': target} if target else {})})
+        acc = {'bufferView': len(views) - 1, 'componentType': comp, 'count': count, 'type': acc_type}
+        if mn is not None:
+            acc['min'] = mn; acc['max'] = mx
+        accessors.append(acc)
+        off += len(b) + pad
+        return len(accessors) - 1
+    prims = []
+    for col, vp, vn, tri in groups:
+        a1 = push(vp.astype(np.float32), 34962, 'VEC3', 5126, len(vp),
+                  vp.min(0).astype(float).tolist(), vp.max(0).astype(float).tolist())
+        a3 = push(tri.astype(np.uint32), 34963, 'SCALAR', 5125, tri.size)
+        prims.append({'attributes': {'POSITION': a1}, 'indices': a3, 'material': len(prims)})
+    bin_blob = b''.join(bin_parts)
+    mats = [{'pbrMetallicRoughness': {'baseColorFactor': [c[0], c[1], c[2], 1.0],
+                                      'metallicFactor': 0.0, 'roughnessFactor': 1.0},
+             'doubleSided': True, 'name': 'grey%d' % i} for i, c in enumerate(COLS)]
+    gltf = {'asset': {'version': '2.0', 'generator': 'sarabium fullmap'},
+            'scene': 0, 'scenes': [{'nodes': [0]}],
+            'nodes': [{'mesh': 0, 'name': 'blockout'}],
+            'meshes': [{'primitives': prims}],
+            'materials': mats, 'accessors': accessors, 'bufferViews': views,
+            'buffers': [{'byteLength': len(bin_blob)}]}
+    js = json.dumps(gltf, separators=(',', ':')).encode()
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bin_blob))
+    out += struct.pack('<II', len(js), 0x4E4F534A) + js
+    out += struct.pack('<II', len(bin_blob), 0x004E4942) + bin_blob
+    open(path, 'wb').write(out)
+    return len(out), len(Vp), sum(len(g[3]) for g in groups)
+
+
+Nrm = nrm
+sz, nv, nt = write_glb(D + 'work/full_blockout.glb', P, Nrm, [v[3] for v in V], ALPHA)
+print("GLB %s  %.2f MB  (%d verts, %d tris)" % (path_name := D + 'work/full_blockout.glb',
+                                                sz / 1e6, nv, nt))
