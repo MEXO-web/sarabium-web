@@ -289,6 +289,17 @@ export function applyLook({ renderer, scene, camera }) {
   // the car's own materials, so the map pass can never swallow the car
   const CAR_MAT = /^(body|glass|tyre|tire|rim|chrome|light|interior|plate|paint)/;
   const UNNAMED = [];
+  // The map is exported merged by material, so one mesh can span the whole 2 km city:
+  // a mesh bounding box says nothing about the props inside it. The material name is
+  // the only stable signal for what a surface is, and it is what the export groups by.
+  const FLAT_MAT = /(ground|road|kerb|railway|water|pavement|sidewalk|asphalt|paint)/;
+  // The prop set arrives as separate meshes (street_props_1..45) with materials named
+  // street_props_0..44. Neither name is on the flat list, so before this every prop was
+  // lit as a wall: wall grain and the ground band. A prop is neither a wall nor a floor.
+  // It keeps the ground band and its cast shadow, and it loses the grain, which on a
+  // flat-coloured prop reads as noise rather than as a surface. The node name is the
+  // signal that holds across builds, so the decision is made on the node, not the material.
+  const PROP_NODE = /^(street_props|prop)/;
   // Flat or standing, from the geometry: a wide, low bounding box is a floor, anything
   // with height is a wall. Ambiguous ones are logged by name, once, loudly.
   function classify(o) {
@@ -304,7 +315,22 @@ export function applyLook({ renderer, scene, camera }) {
     if (w >= 3.0) return 'floor';
     return 'ambiguous';
   }
+  // The player's car is a subtree of the scene. Its meshes are found by walking up from
+  // a known car part, so nothing of the map pass can land on the paintwork, whatever the
+  // car's own material names turn out to be.
+  function carNodes() {
+    let seed = null;
+    scene.traverse(o => { if (!seed && o.name === 'body_shell_1') seed = o; });
+    const set = new Set();
+    if (!seed) return set;
+    let root = seed;
+    while (root.parent && root.parent !== scene) root = root.parent;
+    root.traverse(o => set.add(o));
+    return set;
+  }
+
   function tagMap() {
+    const CAR_NODES = carNodes();
     scene.traverse(o => {
       if (!o.isMesh) return;
       const n = (o.name || '').toLowerCase();
@@ -312,8 +338,10 @@ export function applyLook({ renderer, scene, camera }) {
       // only decides which material recipe it gets. The name gate alone cost us an
       // evening: the map's blank boxes are unnamed, so they were skipped entirely.
       const m0 = (Array.isArray(o.material) ? o.material[0] : o.material) || {};
-      const carMat = CAR_MAT.test((m0.name || '').toLowerCase());
-      const kind = carMat ? 'car' : classify(o);
+      const carMat = CAR_MAT.test((m0.name || '').toLowerCase()) || CAR_NODES.has(o);
+      const kind = carMat ? 'car'
+        : (PROP_NODE.test(n) ? 'prop'
+        : (FLAT_MAT.test((m0.name || '').toLowerCase()) ? 'floor' : 'wall'));
       if (kind === 'car') return;
       if (!MAP_LAYER.test(n) && kind !== 'floor' && kind !== 'wall') return;
       if (!MAP_LAYER.test(n) && kind === 'ambiguous') return;
@@ -327,17 +355,18 @@ export function applyLook({ renderer, scene, camera }) {
       // name says buildings: the flat blocks that read as cardboard are unnamed
       // one shader edit per material: height darkening and wall grain together,
       // because a second onBeforeCompile on the same material would replace the first
-      if (!flat) for (const m of mats) {
+      if (kind === 'wall' || kind === 'prop') for (const m of mats) {
         if (!m || !m.isMeshStandardMaterial) continue;
-        const doAO = Q.get('ao') !== '0', doG = Q.get('grain') !== '0';
+        const doAO = Q.get('ao') !== '0', doG = kind === 'wall' && Q.get('grain') !== '0';
         if (!doAO && !doG) continue;
         m.onBeforeCompile = (sh) => {
           sh.vertexShader = 'varying float vWY;\nvarying vec3 vWP;\n' + sh.vertexShader.replace(
             '#include <begin_vertex>',
             '#include <begin_vertex>\n  vWY = (modelMatrix * vec4(position, 1.0)).y;\n  vWP = (modelMatrix * vec4(position, 1.0)).xyz;');
           let f = '#include <color_fragment>\n';
-          if (doAO) f += '  diffuseColor.rgb *= mix(0.45, 1.0, smoothstep(0.0, 2.6, vWY));\n';
-          f += '  diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(0.0, 0.40, vWY));\n';
+          if (Q.get('ao') === 'probe') f += '  diffuseColor.rgb *= vec3(1.0, 0.15, 0.15);\n';
+          else if (doAO) f += '  diffuseColor.rgb *= mix(0.45, 1.0, smoothstep(0.0, 2.6, vWY));\n';
+          f += '  diffuseColor.rgb *= mix(0.42, 1.0, smoothstep(0.0, 1.0, vWY));\n';
           if (doG) f += '  { float wn = vnoise(vWP * vec3(3.2, 0.75, 3.2)) * 0.65 + vnoise(vWP * vec3(9.0, 2.1, 9.0)) * 0.35; diffuseColor.rgb *= 1.0 + (wn - 0.5) * 0.13; }\n';
           sh.fragmentShader = 'varying float vWY;\nvarying vec3 vWP;\n' + NOISE_GLSL + sh.fragmentShader.replace('#include <color_fragment>', f);
         };
