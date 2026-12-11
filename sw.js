@@ -1,0 +1,92 @@
+/* Sarabium offline cache.
+ *
+ * Build directories (/b/<hash>/...) never change once published, so they are
+ * cache-first and are what makes the game playable with no network at all.
+ * Everything else - the stable entry page and the root asset copies - is
+ * network-first, so a new deploy is picked up the moment there is a connection
+ * and the last good copy is served when there is not. build.json is never
+ * cached: it is the pointer to the newest build.
+ */
+const CACHE = 'sarabium-1';
+const BUILD_DIR = /\/b\/[0-9a-f]{6,}\//;
+const BUILD_PAGE = /\/b\/[0-9a-f]{6,}\/index\.html$/;
+
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+    await self.clients.claim();
+  })());
+});
+
+function cacheable(res) {
+  return !!res && res.status === 200 && res.type !== 'opaque' && !res.headers.get('Content-Range');
+}
+
+async function remember(request, response) {
+  if (!cacheable(response)) return;
+  try {
+    const cache = await caches.open(CACHE);
+    await cache.put(request, response.clone());
+  } catch (err) {
+    /* quota or an unreadable body: the network copy still went through */
+  }
+}
+
+/* Offline, the newest build in the cache is the one to play, even if the entry
+   page has since pointed at a newer build that was never downloaded. */
+async function newestCachedBuildPage() {
+  const cache = await caches.open(CACHE);
+  const keys = await cache.keys();
+  const pages = keys.filter((r) => BUILD_PAGE.test(new URL(r.url).pathname));
+  if (!pages.length) return undefined;
+  return cache.match(pages[pages.length - 1]);
+}
+
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/build.json')) return;
+
+  if (BUILD_DIR.test(url.pathname)) {
+    event.respondWith((async () => {
+      const hit = await caches.match(request);
+      if (hit) return hit;
+      try {
+        const res = await fetch(request);
+        await remember(request, res);
+        return res;
+      } catch (err) {
+        if (request.mode === 'navigate') {
+          const fallback = await newestCachedBuildPage();
+          if (fallback) return fallback;
+        }
+        throw err;
+      }
+    })());
+    return;
+  }
+
+  event.respondWith((async () => {
+    try {
+      const res = await fetch(request);
+      await remember(request, res);
+      return res;
+    } catch (err) {
+      const hit = await caches.match(request);
+      if (hit) return hit;
+      if (request.mode === 'navigate') {
+        const page = await caches.match(new URL('./index.html', self.registration.scope).href);
+        if (page) return page;
+      }
+      throw err;
+    }
+  })());
+});

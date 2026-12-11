@@ -14,11 +14,24 @@
 (function () {
   var LAST = '5ff2e4ecae82';
   var done = false;
+  /* Offline support: register the service worker before leaving for the build
+     directory. It caches the build once, then serves it with no network. */
+  var reg = ('serviceWorker' in navigator)
+    ? navigator.serviceWorker.register('./sw.js').catch(function () {})
+    : Promise.resolve();
+
   function go(b) {
     if (done) return;
     done = true;
     b = (b && /^[0-9a-f]{7,40}$/.test(b)) ? b : LAST;
-    location.replace('b/' + b + '/');
+    var left = false;
+    function jump() {
+      if (left) return;
+      left = true;
+      location.replace('b/' + b + '/');
+    }
+    var t = setTimeout(jump, 500);
+    reg.then(function () { clearTimeout(t); jump(); });
   }
   setTimeout(function () { go(LAST); }, 2500);
   fetch('build.json?_=' + Date.now(), { cache: 'no-store' })
