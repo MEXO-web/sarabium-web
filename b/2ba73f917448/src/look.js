@@ -448,7 +448,7 @@ export function applyLook({ renderer, scene, camera }) {
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.4, 2.6),
+      new THREE.PlaneGeometry(7.2, 3.4),
       new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: true }));
     m.rotation.x = -Math.PI / 2;
