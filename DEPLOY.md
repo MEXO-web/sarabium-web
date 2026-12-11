@@ -41,3 +41,9 @@ be verified before it is flipped.
 
 Keep the live build and the one immediately before it, delete every other build directory,
 and re-verify live after the prune.
+
+## 6. Diagnostic hooks in main.js
+
+`?ground=1` logs every ground sample: ray origin, direction, hit mesh, material, distance, hit height, target count and last good height. Silent unless the flag is present.
+
+`window.__polyAt(x, z, r)` asks the polygon collider set whether a world point is inside a wall ring. It converts the point into the spawn frame and calls the same `nearestPolyBlock` the car's collision uses. **Read-only**: it never adds, removes or reorders anything, so a measurement taken through it cannot change the thing being measured. Used by the deploy probes for the block colliders.
