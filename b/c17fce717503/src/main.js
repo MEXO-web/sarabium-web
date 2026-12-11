@@ -588,8 +588,15 @@ const WHEEL_MEASURED_AT = 1.931;   // the scale the wheel circles below were mea
 // The 190E's origin is at mid-height and at the front bumper: y runs -0.667..+0.667 and
 // z runs 0..-4.42. Negating this centres the length and lifts the tyres to y = 0 so the
 // car stands on the road instead of sinking 0.667 m into it.
-const MODEL_CENTER = new THREE.Vector3(0, -0.667, -2.21);
-const SHELL_YAW = -Math.PI / 2;
+// Zero for the Accent: its own bbox is min (-2.03, 0.000, -0.854), max (2.046, 1.472, 0.854),
+// so it is already centred on x and z and already stands on y = 0. The 190E needed
+// (0, -0.667, -2.21) because its origin was at mid-height and at the front bumper; carrying it
+// over lifted the body 0.667 m off the wheels, which is the floating car in the live build.
+const MODEL_CENTER = new THREE.Vector3(0, 0, 0);
+// Zero for the Accent: its front is its own +X (bumper_front +1.90, bonnet +1.27, boot -2.01),
+// and the car's forward is its local +X, so a -90 degree yaw turned the body broadside to the
+// direction of travel. Measured on the live build: bumper-to-bumper axis 90.0 degrees off forward.
+const SHELL_YAW = 0;
 const WHEEL_NAMES = ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'];
 const shell = new THREE.Group();
 shell.rotation.y = SHELL_YAW;
