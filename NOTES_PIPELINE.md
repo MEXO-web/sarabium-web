@@ -342,3 +342,35 @@ joint are the same object.
   extend the buffer, before trusting a "nothing".
 - zbuf.py now takes GRAIN=0 and a per-pixel tone-map path; both are additive and the previous
   behaviour is the default.
+
+## Dec 12 2026 - phase 1 sample: one junction with a beachfront
+
+Ahmed's numbers, built as parameters at the top of `work/sample.py` (env-overridable):
+ROAD_MAIN 21.0 (coastal, four lanes, measured off his reference), ROAD_CROSS 14.0,
+PAVE_MAIN 4.0 (beach side), PAVE_SHOP 3.0, PAVE_CROSS 3.0, kerb 0.15, FLOOR 4.0 x
+STOREYS_FRONT 4 = 16.0, FLOOR_BACK 3.5 x STOREYS_BACK 8 = 28.0, DOOR_H 2.2, DOOR_W 1.0,
+BOARDWALK 5.0, SAND_RUN 45.0 falling 2.15 to the waterline (2.74 deg, 1:20.9), SEA_Z
+-2.00 with a 45%-opacity blue plane, MAN 1.80 with four placements.
+
+Renderer: `work/grey_render.py` (same camera/sun/fog/ACES as zbuf.py, plus a per-triangle
+sun shadow map in the sun's own frame at 0.30 m and an alpha pass for the water). The
+shadow map needs the flat surfaces cut into 2-3 m cells or the shadow edge sawtooths.
+
+Frames: `s1_overview.jpg` (1600x900), `s1_eye.jpg`, `s1_beach.jpg` (1280x720).
+
+Reference measurements, estimates not data: coastal asphalt 20-22 m (two dashed lines each
+side of the double yellow = 3 marked lanes per direction, outer one kerbside parking;
+3.5 m travel + 2.5 m parking = 19 m + gutters). Beach-side pavement 6-7 m (walkway 3-4 +
+planted strip 2.5-3 + seat wall), shop side 3-4 m. NO median in the carriageway - the
+planted strip is on the beach side of the pavement. Beachfront 4-6 storeys, towers 400-600 m
+back behind a viaduct. Palms in pairs ~3 m apart, pairs 12-15 m apart. Sun 20-25 deg,
+over the sea, road lit.
+
+Open with Ahmed: the game's own light (azimuth 145, elevation 24, from look.js) puts the
+boulevard in the blocks' shadow, so the sample's asphalt reads dark. The reference has the
+sun over the sea. Swinging the sun to azimuth 265 / elevation 22 makes it look like the
+picture but stops matching the engine.
+
+Still true from the map work: the 3 km OSM extract has no coastline tag, no water polygons
+and no building footprints (10 canal/drain ways only, 15.1 km of the Sweet Water Canal in
+the box). A coast is a design decision; canal widths are invented.
