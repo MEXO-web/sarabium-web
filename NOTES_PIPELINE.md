@@ -374,3 +374,26 @@ picture but stops matching the engine.
 Still true from the map work: the 3 km OSM extract has no coastline tag, no water polygons
 and no building footprints (10 canal/drain ways only, 15.1 km of the Sweet Water Canal in
 the box). A coast is a design decision; canal widths are invented.
+
+## Dec 12 2026 - phase 1 second pass: massing, two inner streets, the median, beach objects
+
+Coastal road 21.0 curb to curb, allocated 2.5 parking + 3.5 + 3.5 + 2.0 median + 3.5 + 3.5
++ 2.5 parking; the build asserts the sum. Median is a raised 2.0 m strip at kerb height,
+same grey, broken across each junction mouth, no planting.
+Two inner streets, both T-ing into the coast road so the walkway never breaks: 14.0 at y=+40,
+13.0 at y=-40, 3.0 m pavements.
+Massing: 49 shopfronts 5-9 m wide, 3/4/5 storeys at 4.0 m floor, setback 0-1.1 m, 45% with a
+stepped roof mass 1.2-3.6 m; back row 3.5 m floors 4-6 storeys set back 24-30 m; four towers
+9-12 storeys set back 45-62 m.
+Beach objects as massing only: lifeguard towers on four stilts (deck 2.5, cabin 5.15, roof
+5.35 above sand), kiosks 3.0 x 2.5 x 2.8 + 0.25 overhang, umbrellas as flat 2.4 m discs,
+3.5 m apart in a row, rows 6 m apart.
+Door openings: a panel at dx+0.12 is INSIDE the wall and invisible. They are now 2 cm proud
+of the facade. That is why the first eye-level frame showed no door.
+Sample lighting only: sun azimuth 265, elevation 22 (over the sea). The game's own light is
+azimuth 145, elevation 24 and under it the blocks shadow the boulevard. Not a decision.
+Open with Ahmed: (a) whether storey heights get a 0.1 m floor reveal so they can be read at
+all, which crosses his no-detail rule; (b) the beach as its own phase between set dressing
+and water/sky/lighting.
+
+Frames: s2_overview.jpg, s2_eye.jpg, s2_beach.jpg.
