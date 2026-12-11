@@ -7,27 +7,6 @@ import { Car } from './physics.js';
 import { Smoke } from './smoke.js';
 import { GLTFLoader } from '../vendor/GLTFLoader.js';
 
-// ---- asset loading. The two GLBs ship gzipped beside the plain file: Pages will not
-// compress a .glb for us, and 26.6 MB uncompressed is the whole load problem. Fetch the
-// .gz, inflate it with DecompressionStream, and fall back to the plain file if the
-// browser or the file is not there.
-async function loadGLB(url, onLoad, onError) {
-  const grab = async (u) => {
-    const r = await fetch(u, { cache: 'force-cache' });
-    if (!r.ok) throw new Error(u + ' ' + r.status);
-    return r;
-  };
-  let buf = null;
-  try {
-    if (typeof DecompressionStream === 'function') {
-      const r = await grab(url + '.gz');
-      buf = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-    }
-  } catch (e) { buf = null; }
-  if (!buf) buf = await (await grab(url)).arrayBuffer();
-  new GLTFLoader().parse(buf, '', onLoad, onError || (e => console.error('glb parse', url, e)));
-}
-
 const Q = new URLSearchParams(location.search);
 
 const canvas = document.getElementById('view');
@@ -99,7 +78,7 @@ if (!WITH_MAP) {
   mapInfo.ready = true;
   window.__map = mapInfo;
 }
-if (WITH_MAP) loadGLB('./map.glb', gltf => {
+if (WITH_MAP) new GLTFLoader().load('./map.glb', gltf => {
   const root = gltf.scene;
   let tris = 0, meshes = 0, collided = 0;
   const names = [];
@@ -260,7 +239,7 @@ function placeholderShell() {
   });
 }
 
-loadGLB('./car.glb', gltf => {
+new GLTFLoader().load('./car.glb', gltf => {
   const model = gltf.scene;
   model.position.copy(MODEL_CENTER).negate();
   shell.add(model);
