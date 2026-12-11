@@ -74,6 +74,7 @@ for k, v in T.items():
         tris.append((P, np.clip(c,0,1))); tlay.append(k)
 print('tris', len(tris), flush=True)
 
+_LAYER_GRAIN = __import__('os').environ.get('GRAIN','1') != '0'
 FOG_NEAR = float(__import__('os').environ.get('FOG_NEAR',130.0))
 FOG_FAR = float(__import__('os').environ.get('FOG_FAR',380.0))
 _FOGC = np.array([194.0/255.0, 201.0/255.0, 210.0/255.0])   # #c2c9d2, the engine's clear colour
@@ -152,7 +153,37 @@ def _draw(P, c, depth=0):
     # ACESFilmic tone mapping at exposure 1.0. Matched here so a frame from this renderer
     # and a frame from the engine can be compared at all.
     _fz = np.clip((z[mm]-FOG_NEAR)/(FOG_FAR-FOG_NEAR), 0.0, 1.0)
-    _base = aces(np.asarray(c,float)*shade*EXPO)
+    # ---- world-space grain on the paved layers -------------------------------------
+    # The map's asphalt and footway carry a flat vertex colour and no texture, so at any
+    # distance they read as painted sand. The block's road reads because its asphalt is
+    # baked. This is the cheap equivalent for the procedural map: value noise keyed to the
+    # world position of each pixel, so it costs no bytes, needs no UVs, and applies to all
+    # 43 km of street at once. Same function as the GLSL handed to the engine.
+    _c = np.asarray(c, float)
+    if _LAYER_GRAIN and tlay[_ti] in (1, 2):
+        _wp = eye[None, :] + _D[y0:y1+1, x0:x1+1][mm] * z[mm][:, None]
+        _gx = _wp[:, 0]; _gy = _wp[:, 1]
+        _near = np.clip(1.0 - z[mm] / 45.0, 0.0, 1.0)
+        # the two finest octaves fade out with distance: a 6 cm aggregate is sub-pixel past
+        # about 40 m, and unfaded it aliases into crawling noise as the camera moves. The
+        # 1.6 m octave is the patching that survives to the fog, and that is the one that
+        # keeps the far road from reading as painted sand.
+        def _vn(x, y, s):
+            i = np.floor(x / s).astype(np.int64); j = np.floor(y / s).astype(np.int64)
+            h = (i * 374761393 + j * 668265263) & 0x7fffffff
+            h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff
+            return (h & 0xffff) / 65535.0
+        _g = (1.0 + 0.055 * (_vn(_gx, _gy, 1.60) - 0.5)
+                  + _near * (0.085 * (_vn(_gx, _gy, 0.25) - 0.5)
+                             + 0.075 * (_vn(_gx, _gy, 0.055) - 0.5)))
+        _c = _c[None, :] * _g[:, None]
+    if _c.ndim == 2:
+        # per-pixel tone map: the same curve as aces(), applied to a whole block at once
+        _v = (_c*shade*EXPO) @ _ACIN.T
+        _v = (_v*(_v+0.0245786)-0.000090537)/(_v*(0.983729*_v+0.4329510)+0.238081)
+        _base = np.clip(_v @ _ACOUT.T, 0.0, 1.0)
+    else:
+        _base = aces(_c*shade*EXPO)
     col = _base[None,:]*(1.0-_fz)[:,None] + _FOGC[None,:]*_fz[:,None]
     sub[mm] = z[mm]
     _pb = pid[y0:y1+1, x0:x1+1]
