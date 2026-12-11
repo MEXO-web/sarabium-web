@@ -1,7 +1,7 @@
 {
  "meta": {
   "name": "sarabium_web",
-  "generated": "2026-12-11T05:25:35",
+  "generated": "2026-12-11T05:27:42",
   "units": "metres",
   "up": "+Y (glTF)",
   "origin": {
@@ -96,15 +96,19 @@
  },
  "level_crossing": {
   "frame_m": [
-   959.4,
-   966.0
+   1000.0,
+   1000.0
   ],
   "gltf": [
-   959.4,
+   1000.0,
    0.0,
-   -966.0
+   -1000.0
   ],
-  "note": "centre of the road/rail crossing"
+  "game_xz": [
+   1000.0,
+   -1000.0
+  ],
+  "note": "centre of the road/rail crossing, where the main road crosses the railway; the deck spans 12 m along the road and 10.4 m across it"
  },
  "collision": {
   "layers": [
