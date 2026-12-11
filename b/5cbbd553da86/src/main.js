@@ -289,6 +289,55 @@ function blockedAt(wx, wz) {
 }
 
 const mapInfo = { ready: false };
+
+// Deliberate contact sink, not a ground-height error: 14 mm on a 313 mm radius hides the
+// hairline gap a tyre sitting exactly on the surface shows at the contact patch. Do not zero it.
+const TYRE_SINK = 0.014;
+
+// ---- ground height. The physics runs on a flat plane at y = 0, but the road surface is not
+// there: the map's asphalt sits between 0.05 and 0.09 and the block's road top is 0.050, so the
+// car was sunk 4 to 8 cm into the road. Ask the map where the road is under the car and sit on
+// that. Cast from well above, cache until the car has moved, fall back to a named constant.
+const GROUND_FALLBACK = 0.0;
+const groundTargets = [];
+const groundRay = new THREE.Raycaster();
+groundRay.far = 30;
+const DOWN_V = new THREE.Vector3(0, -1, 0);
+const groundCache = { x: 1e9, z: 1e9, y: GROUND_FALLBACK };
+let groundMisses = 0;
+// The query answers instantly but the map has edges: the asphalt runs 0.06 to 0.10 above the base
+// plane, so leaving the road is a 6 to 10 cm step in one frame. A wheel does not teleport over a
+// kerb, so the offset is rate-limited to what a suspension would allow and settles over a few
+// frames instead. Logged the first time it engages, with where.
+const GROUND_MAX_RATE = 1.5;
+let groundShown = GROUND_FALLBACK;
+let groundClampLogged = false;
+// Ground telemetry: every sample into window.__groundLog (last 400), plus a console line on
+// the first samples and on any change over 1 mm, so "the query never ran" and "it ran and hit"
+// can never look the same from outside again.
+const groundLog = [];
+let groundLogged = 0, groundLastHit = null;
+function groundRecord(wx, wz, hitY, cached) {
+  groundLog.push({ x: +wx.toFixed(2), z: +wz.toFixed(2), hitY: +hitY.toFixed(4), cached });
+  if (groundLog.length > 400) groundLog.shift();
+  const big = groundLastHit === null || Math.abs(hitY - groundLastHit) > 0.001;
+  if ((groundLogged < 20 || big) && groundLogged < 200) {
+    groundLogged++; groundLastHit = hitY;
+    console.log('ground sample', +wx.toFixed(2), +wz.toFixed(2), 'hit', +hitY.toFixed(4), cached ? 'cached' : 'fresh');
+  }
+}
+window.__groundLog = groundLog;
+function groundAt(wx, wz) {
+  if (Math.abs(wx - groundCache.x) < 0.75 && Math.abs(wz - groundCache.z) < 0.75) { groundRecord(wx, wz, groundCache.y, true); return groundCache.y; }
+  groundRay.set(new THREE.Vector3(wx, 12, wz), DOWN_V);
+  const hits = groundTargets.length ? groundRay.intersectObjects(groundTargets, true) : [];
+  let y = GROUND_FALLBACK;
+  if (hits.length) y = hits[0].point.y;
+  else if (groundMisses++ === 0) console.warn('ground height: no hit under the car, falling back to', GROUND_FALLBACK);
+  groundCache.x = wx; groundCache.z = wz; groundCache.y = y;
+  groundRecord(wx, wz, y, false);
+  return y;
+}
 let ROADGRID = null;
 const WITH_MAP = Q.get('map') !== '0';
 if (!WITH_MAP) {
@@ -318,6 +367,8 @@ if (WITH_MAP) loadGLB('./map.glb', gltf => {
     if (o.name.toLowerCase().includes('road')) ROADGRID = buildGrid(o, 4.0);
   });
   scene.add(root);
+  mapInfo.root = root;
+  groundTargets.push(root);
   mapInfo.ready = true;
   mapInfo.meshes = meshes;
   mapInfo.tris = Math.round(tris);
@@ -759,8 +810,34 @@ loadGLB('./car.glb', gltf => {
     node.scale.set(1, 1, 1);
     pivot.add(node);
     node.traverse(o => { if (o.isMesh) { o.frustumCulled = false; } });
-    wheelPivots.push({ idx, pivot, node, spin: true });
+    // the wheels ride on the road, not on the body: take each hub out of the car group and place
+    // it from the physics every frame, so body pitch and heave move over the wheels
+    car.updateMatrixWorld(true);
+    const axle = car.worldToLocal(pivot.getWorldPosition(new THREE.Vector3()));
+    // the radius from the disc, per material, in the wheel's own frame: a world box is the box of
+    // a box and inflates as soon as the wheel turns (0.626 reads 0.872 at 38 rad)
+    let rad = 0;
+    const invW = new THREE.Matrix4().copy(node.matrixWorld).invert();
+    node.traverse(o => {
+      if (!o.isMesh || !o.geometry) return;
+      o.geometry.computeBoundingBox();
+      const b = o.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(invW, o.matrixWorld));
+      rad = Math.max(rad, Math.abs(b.min.y), Math.abs(b.max.y), Math.abs(b.min.z), Math.abs(b.max.z));
+    });
+    spawnFrame.attach(pivot);
+    pivot.name = nm + '_pivot';
+    wheelPivots.push({ idx, pivot, node, spin: true, axle: new THREE.Vector3(axle.x, 0, axle.z), rad });
   });
+  // Per-wheel radius, not one for all: this car's front and rear tyres are genuinely different
+  // sizes (0.313 m against 0.291 m), so a shared radius would float one axle. The check is a
+  // sanity range, not equality, because equality would be wrong for this asset.
+  if (wheelPivots.length === 4) {
+    for (const w of wheelPivots) {
+      w.yPin = w.rad - TYRE_SINK;
+      if (!(w.rad > 0.2 && w.rad < 0.4)) console.error('wheel radius out of range:', w.rad);
+    }
+    window.__wheelRadii = { radii: wheelPivots.map(w => +w.rad.toFixed(4)), yPin: wheelPivots.map(w => +w.yPin.toFixed(4)) };
+  }
   window.__carReady = true;
   warpNow();
 }, undefined, err => {
@@ -1067,15 +1144,39 @@ function frame(now) {
   const s = carSim.state();
 
   // car -> world: physics y maps to three -z, psi is CCW in the physics plane
-  car.position.set(s.x, s.heave, -s.y);
+  const gwp = spawnFrame.localToWorld(new THREE.Vector3(s.x, 0, -s.y));
+  const gyTarget = groundAt(gwp.x, gwp.z);
+  {
+    const dGy = gyTarget - groundShown, maxStep = GROUND_MAX_RATE * Math.max(dt, 1 / 120);
+    if (Math.abs(dGy) > maxStep) {
+      groundShown += Math.sign(dGy) * maxStep;
+      if (!groundClampLogged) { console.warn('ground height: clamped a', +(dGy * 100).toFixed(1), 'cm step at world', +gwp.x.toFixed(1), +gwp.z.toFixed(1)); groundClampLogged = true; }
+    } else groundShown = gyTarget;
+  }
+  const gy = groundShown;
+  window.__axleLog = window.__axleLog || [];
+  window.__axleLog.push({ x: +s.x.toFixed(3), z: +s.y.toFixed(3), steer: +s.steerAngle.toFixed(4),
+    gy: +gy.toFixed(4), heave: +s.heave.toFixed(4),
+    yPin: wheelPivots.length ? +wheelPivots[0].yPin.toFixed(4) : null,
+    axleY: wheelPivots.length ? +(gy + wheelPivots[0].yPin).toFixed(4) : null });
+  if (window.__axleLog.length > 600) window.__axleLog.shift();
+  car.position.set(s.x, s.heave + gy, -s.y);
   // body attitude in the CAR frame (+X forward, +Y up, +Z right):
   // YXZ = yaw, then roll about the car's forward axis, then pitch about its right axis
   car.rotation.set(s.roll, s.psi, s.pitch, 'YXZ');
+  const wcp = Math.cos(s.psi), wsp = Math.sin(s.psi);
   for (const w of wheelPivots) {
+    if (w.axle) {
+      w.pivot.position.set(s.x + w.axle.x * wcp + w.axle.z * wsp, gy + w.yPin,
+        -s.y - w.axle.x * wsp + w.axle.z * wcp);
+      w.pivot.rotation.set(0, s.psi + (w.idx < 2 ? s.steerAngle : 0), 0, 'YXZ');
+      w.node.rotation.x = -s.spin[w.idx];
+      continue;
+    }
     if (w.box) { w.pivot.rotation.set(-s.spin[w.idx], 0, 0); if (w.idx < 2) w.pivot.rotation.y = s.steerAngle; }
     else if (w.node) {
-      w.node.rotation.x = -s.spin[w.idx];                    // the wheel spins on its own axle
-      if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;       // the group steers it
+      w.node.rotation.x = -s.spin[w.idx];
+      if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;
     } else if (w.spin) {
       w.pivot.rotation.x = -s.spin[w.idx];
       if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;
@@ -1190,15 +1291,39 @@ window.__stepFrame = (dtms = 50) => {
   input.steer += (steerTarget - input.steer) * Math.min(1, dt * 14);
   tick(dt);
   const s = carSim.state();
-  car.position.set(s.x, s.heave, -s.y);
+  const gwp = spawnFrame.localToWorld(new THREE.Vector3(s.x, 0, -s.y));
+  const gyTarget = groundAt(gwp.x, gwp.z);
+  {
+    const dGy = gyTarget - groundShown, maxStep = GROUND_MAX_RATE * Math.max(dt, 1 / 120);
+    if (Math.abs(dGy) > maxStep) {
+      groundShown += Math.sign(dGy) * maxStep;
+      if (!groundClampLogged) { console.warn('ground height: clamped a', +(dGy * 100).toFixed(1), 'cm step at world', +gwp.x.toFixed(1), +gwp.z.toFixed(1)); groundClampLogged = true; }
+    } else groundShown = gyTarget;
+  }
+  const gy = groundShown;
+  window.__axleLog = window.__axleLog || [];
+  window.__axleLog.push({ x: +s.x.toFixed(3), z: +s.y.toFixed(3), steer: +s.steerAngle.toFixed(4),
+    gy: +gy.toFixed(4), heave: +s.heave.toFixed(4),
+    yPin: wheelPivots.length ? +wheelPivots[0].yPin.toFixed(4) : null,
+    axleY: wheelPivots.length ? +(gy + wheelPivots[0].yPin).toFixed(4) : null });
+  if (window.__axleLog.length > 600) window.__axleLog.shift();
+  car.position.set(s.x, s.heave + gy, -s.y);
   // body attitude in the CAR frame (+X forward, +Y up, +Z right):
   // YXZ = yaw, then roll about the car's forward axis, then pitch about its right axis
   car.rotation.set(s.roll, s.psi, s.pitch, 'YXZ');
+  const wcp = Math.cos(s.psi), wsp = Math.sin(s.psi);
   for (const w of wheelPivots) {
+    if (w.axle) {
+      w.pivot.position.set(s.x + w.axle.x * wcp + w.axle.z * wsp, gy + w.yPin,
+        -s.y - w.axle.x * wsp + w.axle.z * wcp);
+      w.pivot.rotation.set(0, s.psi + (w.idx < 2 ? s.steerAngle : 0), 0, 'YXZ');
+      w.node.rotation.x = -s.spin[w.idx];
+      continue;
+    }
     if (w.box) { w.pivot.rotation.set(-s.spin[w.idx], 0, 0); if (w.idx < 2) w.pivot.rotation.y = s.steerAngle; }
     else if (w.node) {
-      w.node.rotation.x = -s.spin[w.idx];                    // the wheel spins on its own axle
-      if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;       // the group steers it
+      w.node.rotation.x = -s.spin[w.idx];
+      if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;
     } else if (w.spin) {
       w.pivot.rotation.x = -s.spin[w.idx];
       if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;
