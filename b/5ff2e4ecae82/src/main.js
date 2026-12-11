@@ -347,6 +347,63 @@ if (WITH_MAP) loadGLB('./map.glb', gltf => {
   window.__map = mapInfo;
 });
 
+
+// ---- informal street block: placement probe. One asset, one copy, placed at the footprint
+// the map agent cut. His plan coords are (x, y) ground with z up; the map's own footprints
+// file declares the glb frame as "X = frame x, Z = -frame y", so plan (405.60, 1089.50)
+// becomes scene (405.60, -1089.50). A bearing of 27.390 deg from +x in that frame is a
+// rotation of +27.390 deg about scene Y, because scene +Z runs the other way.
+const BLOCK_AT = { x: 405.60, z: -1089.50, rotY: 27.390 * Math.PI / 180 };
+if (Q.get('block') !== '0') loadGLB('./block.glb', gltf => {
+  const root = gltf.scene;
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const c0x = box.min.x + size.x / 2, c0z = box.min.z + size.z / 2;   // bbox centre, local
+  const cc = Math.cos(BLOCK_AT.rotY), ss = Math.sin(BLOCK_AT.rotY);
+  let meshes = 0, tris = 0;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    meshes++;
+    tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+    o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) if (m) { m.envMapIntensity = 0.35; m.needsUpdate = true; }  // match the map
+  });
+  root.rotation.y = BLOCK_AT.rotY;
+  root.position.set(
+    BLOCK_AT.x + (-c0x * cc - c0z * ss),
+    -box.min.y,
+    BLOCK_AT.z + (c0x * ss - c0z * cc)
+  );
+  root.name = 'informal_block';
+  scene.add(root);
+  root.updateMatrixWorld(true);
+  const wb = new THREE.Box3().setFromObject(root);
+  window.__block = {
+    placed: true, meshes, tris: Math.round(tris),
+    localSize: size.toArray().map(v => +v.toFixed(3)),
+    localCentre: [+c0x.toFixed(3), +c0z.toFixed(3)],
+    at: { x: BLOCK_AT.x, z: BLOCK_AT.z, rotYDeg: +(BLOCK_AT.rotY * 180 / Math.PI).toFixed(3) },
+    worldBox: { min: wb.min.toArray().map(v => +v.toFixed(2)), max: wb.max.toArray().map(v => +v.toFixed(2)) }
+  };
+  console.log('informal block placed', window.__block);
+}, err => { window.__block = { error: String(err) }; console.error('block.glb failed', err); });
+
+// still-camera hook for the placement frames: stops the rAF loop rendering, points the
+// camera where it is told (including a roll-up for top-down), renders one frame, returns.
+window.__shotCam = (a, l, up) => {
+  capHold = true;
+  camera.up.set(up ? up[0] : 0, up ? up[1] : 1, up ? up[2] : 0);
+  camera.position.set(a[0], a[1], a[2]);
+  camera.lookAt(new THREE.Vector3(l[0], l[1], l[2]));
+  camera.updateMatrixWorld(true);
+  renderer.render(scene, camera);
+  camera.up.set(0, 1, 0);
+  return { pos: a.map(v => +v.toFixed(2)), look: l.map(v => +v.toFixed(2)), calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
+};
+window.__hideFog = (on) => { const f = scene.fog; scene.fog = on ? f : null; scene.traverse(o => { if (o.name === 'backstop_plane') o.visible = !on; }); return { fog: !!scene.fog }; };
+
 // ---- minimap: baked once from the road and building layers, cropped around the car
 const MINI = { px: 0.5, canvas: null, halfM: 95 };
 const miniCv = document.getElementById('minimap');
