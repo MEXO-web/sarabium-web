@@ -6,10 +6,21 @@
  * network-first, so a new deploy is picked up the moment there is a connection
  * and the last good copy is served when there is not. build.json is never
  * cached: it is the pointer to the newest build.
+ *
+ * RETENTION. Only the two most recently navigated builds are kept. Keeping one
+ * would be enough in theory and dangerous in practice: if the entry page sends
+ * him to a newer build that then fails to finish caching (no network, a killed
+ * tab), deleting the outgoing build would leave him with nothing cached at all.
+ * Keeping the outgoing build until the incoming one is the current one means a
+ * failed navigation still lands on a build that works. The older ones are
+ * dropped on the next navigation, so the cache settles at about 30 MB instead
+ * of growing with every publish.
  */
 const CACHE = 'sarabium-1';
 const BUILD_DIR = /\/b\/[0-9a-f]{6,}\//;
 const BUILD_PAGE = /\/b\/[0-9a-f]{6,}\/index\.html$/;
+const BUILD_NAV = /\/b\/([0-9a-f]{6,})\/(?:index\.html)?$/;
+const KEEP_BUILDS = 2;
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -47,6 +58,45 @@ async function newestCachedBuildPage() {
   return cache.match(pages[pages.length - 1]);
 }
 
+/* Bookkeeping for retention. The order of navigated builds lives in the cache
+   itself under a synthetic key that nothing ever requests. */
+function stateKey() {
+  return new Request(new URL('./__sarabium_builds', self.registration.scope).href);
+}
+
+async function noteBuild(hash) {
+  const cache = await caches.open(CACHE);
+  let order = [];
+  let seeded = false;
+  try {
+    const res = await cache.match(stateKey());
+    if (res) {
+      order = await res.json();
+      seeded = true;
+    }
+  } catch (err) {
+    seeded = false;
+  }
+  if (!Array.isArray(order)) {
+    order = [];
+    seeded = false;
+  }
+  order = [hash].concat(order.filter((h) => h !== hash)).slice(0, KEEP_BUILDS);
+  await cache.put(stateKey(), new Response(JSON.stringify(order), {
+    headers: { 'Content-Type': 'application/json' }
+  }));
+
+  /* First run after this patch: the cache already holds builds this worker
+     never saw navigate. Prune nothing yet, only start the bookkeeping. */
+  if (!seeded) return;
+
+  const keep = new Set(order);
+  for (const request of await cache.keys()) {
+    const match = new URL(request.url).pathname.match(BUILD_DIR);
+    if (match && !keep.has(match[1])) await cache.delete(request);
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
@@ -54,6 +104,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/build.json')) return;
+
+  if (request.mode === 'navigate') {
+    const nav = url.pathname.match(BUILD_NAV);
+    if (nav) event.waitUntil(noteBuild(nav[1]));
+  }
 
   if (BUILD_DIR.test(url.pathname)) {
     event.respondWith((async () => {
