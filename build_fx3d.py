@@ -623,8 +623,8 @@ print("road gap patches",_holes,flush=True)
 # The kerb strip is only emitted for ways of 7 m or more, so on the smaller streets the
 # asphalt meets bare ground with no edge at all - which is what the tester drove into.
 # Every way now gets a raised footway outside the kerb, with a vertical kerb face.
-_PAVE=(0.700,0.685,0.645); _PKERB=(0.560,0.545,0.510)
-_KRED=(0.62,0.21,0.19); _KWHITE=(0.86,0.84,0.78)
+_PAVE=(0.550,0.538,0.507); _PKERB=(0.440,0.428,0.400)
+_KRED=(0.52,0.18,0.16); _KWHITE=(0.660,0.645,0.600)
 def _edge_face(pts,off,z0,z1,col,paint=False):
     for i in range(len(pts)-1):
         pp=np.array(pts[i]); qq=np.array(pts[i+1]); dd=qq-pp
