@@ -64,6 +64,14 @@ export class Car {
     this.CLUTCH_CAP = P.clutch_capacity_nm;
     this.TIP_DEG = P.rollover_deg;
     this.ROLL_LIMIT_DEG = P.suspension_roll_limit_deg;
+    // reverse. Every ratio in GEARS is forward, so brake held at rest is the only way
+    // back: without it a car that noses into a wall can never leave and the only way
+    // out is a reset.
+    this.REV_MAX = P.reverse_speed !== undefined ? P.reverse_speed : 4.2;      // m/s, ~15 km/h
+    this.REV_DELAY = P.reverse_delay !== undefined ? P.reverse_delay : 0.33;   // s held at rest
+    this.REV_TORQUE = P.reverse_torque !== undefined ? P.reverse_torque : 0.85; // fraction of clutch cap
+    this.revT = 0;
+    this.reversing = 0;
     this.HB_TORQUE = P.handbrake_torque_factor;
     this.HB_GRIP_CUT = P.handbrake_grip_cut;
     this.STEER_LOCK = (P.steer_lock_deg != null ? P.steer_lock_deg : P.steer_max_deg) * Math.PI / 180;
@@ -231,11 +239,33 @@ export class Car {
     else tEng = this.torqueAt(this.rpm) * throttle - (14 + 0.0075 * this.rpm) * (1 - 0.85 * throttle);
 
     const cap = this.CLUTCH_CAP * clutchCap;
-    if (this.gear === 1) {
+
+    // ---- reverse. Brake held with the car stopped drives the rear wheels backwards
+    // through the same drivetrain as forward torque, so it makes real force at the
+    // contact patch instead of nudging the body. Braking while moving is untouched:
+    // this only engages once the car is slow, after a short hold, and throttle cancels
+    // it immediately.
+    const revWanted = brake > 0.05 && throttle < 0.05 && this.u < 0.05;
+    this.revT = revWanted ? this.revT + dt : 0;
+    this.reversing = (revWanted && (this.revT >= this.REV_DELAY || this.u < -0.05)) ? 1 : 0;
+    if (this.reversing) {
+      // governor, not a clamp: pull falls off over the last metre per second so the car
+      // settles at the cap under its own torque. Clamping the body instead charged the
+      // rear wheels with spin that dumped back into the car when the brake came off.
+      const room = Math.max(0, this.REV_MAX - Math.abs(this.u));
+      const f = Math.min(1, room / 1.0);
+      tEng = -cap * this.REV_TORQUE * Math.max(0.35, brake) * f;
+      this.clutch = 1;
+      this.t_drive = tEng;
+    } else if (this.gear === 1) {
       tEng = Math.max(-cap, Math.min(cap, tEng));
       this.clutch = Math.max(0, Math.min(1, tEng / this.CLUTCH_CAP));
-    } else this.clutch = 1;
-    this.t_drive = tEng;
+      this.t_drive = tEng;
+    } else { this.clutch = 1; this.t_drive = tEng; }
+
+    // coasting backwards: with u < 0 in a forward gear the engine-braking term is
+    // negative and drives the car away. Open the clutch and let it roll.
+    if (!this.reversing && this.u < -0.05 && throttle < 0.05) { tEng = 0; this.t_drive = 0; this.clutch = 0; }
 
     this.ride(dt);
 
@@ -268,7 +298,7 @@ export class Car {
       this.fx[i] = fx0; this.fy[i] = fy0;
 
       let tb = 0;
-      if (brake > 0.01) tb = (i < 2 ? this.TB_F : this.TB_R) * brake;
+      if (brake > 0.01 && !this.reversing) tb = (i < 2 ? this.TB_F : this.TB_R) * brake;
       if (burnout && i >= 2) tb *= 0.18;   // the engine overpowers the rear brakes
       if (handbrake > 0 && i >= 2) {
         tb = Math.max(tb, this.TB_R * this.HB_TORQUE * handbrake * (burnout ? 0.18 : 1));
@@ -309,10 +339,25 @@ export class Car {
     this.ax = fxSum / this.M;
     this.ay = fySum / this.M;
 
-    if (Math.abs(this.u) < 0.05 && Math.abs(this.v) < 0.05 && throttle < 0.02) {
+    // the standstill deadband must not run while reverse is engaged: throttle is 0 and
+    // the car is slow by definition, so it would zero every metre reverse earns.
+    if (Math.abs(this.u) < 0.05 && Math.abs(this.v) < 0.05 && throttle < 0.02 && !this.reversing) {
       this.u = 0; this.v = 0; this.r = 0;
     }
 
+    // the rear wheels may not spin faster than the road while reversing: the tyre model
+    // is saturated in reverse, so extra spin is stored energy that comes back as body
+    // speed the instant reverse disengages.
+    if (this.reversing) {
+      for (let i = 2; i < 4; i++) {
+        const target = this.u / this.RW;
+        if (this.omega[i] < target) this.omega[i] += (target - this.omega[i]) * Math.min(1, dt * 12);
+      }
+    }
+    if (this.reversing && this.u < -this.REV_MAX) this.u = -this.REV_MAX;
+    // reverse released: coast down like a car in gear, about 1 m/s^2, so letting go of
+    // the brake ends the reverse instead of leaving it running at 15 km/h for ever.
+    if (!this.reversing && this.u < 0 && throttle < 0.05 && brake < 0.05) this.u = Math.min(0, this.u + 1.0 * dt);
     this.x += (this.u * Math.cos(this.psi) - this.v * Math.sin(this.psi)) * dt;
     this.y += (this.u * Math.sin(this.psi) + this.v * Math.cos(this.psi)) * dt;
     this.psi += this.r * dt;
@@ -353,7 +398,7 @@ export class Car {
       speed: Math.hypot(this.u, this.v),
       beta: Math.atan2(this.v, Math.max(Math.abs(this.u), 0.5)) * 180 / Math.PI,
       spin: this.spin, steerAngle: this.steer,
-      gear: this.gear, rpm: this.rpm,
+      gear: this.gear, rpm: this.rpm, reversing: this.reversing ? 1 : 0,
       tipped: this.tipped, mflow: this.mflow, burnout: this.burnout,
     };
   }

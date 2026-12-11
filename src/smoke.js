@@ -123,8 +123,17 @@ export class Smoke {
 
     // emission budgets, particles per second
     this.TYRE_RATE = 2200;      // per wheel at full slip
-    this.SLIP0 = 0.045;         // slip ratio where smoke starts
-    this.SLIP1 = 0.24;          // slip ratio at full rate
+    this.SLIP0 = 0.045;         // slip ratio where smoke starts (superseded by VS0/VS1)
+    this.SLIP1 = 0.24;          // slip ratio at full rate (superseded by VS0/VS1)
+    // Slip SPEED, metres per second, is what heats a tyre: it is how fast the tread
+    // slides over the road. The ratio in physics.js is a wheel-speed error divided by
+    // ground speed (floor 1.5 m/s), so the same error reads as a much larger ratio as
+    // the car slows. Gating on the ratio therefore fires in slow traffic and goes quiet
+    // at speed, which is backwards. 0.75 m/s to start, 2.5 m/s for full rate: measured
+    // on the live build, a 19 km/h cruise at 0.7 throttle peaks at 0.4 m/s, a handbrake
+    // slide sits at 0.8 to 1.7 m/s, and a standstill burnout is 4.5 m/s.
+    this.VS0 = 0.75;
+    this.VS1 = 2.5;
     this.ANG0 = 3.0 * Math.PI / 180;
     this.ANG1 = 14.0 * Math.PI / 180;
     this.EXH_RATE = 90;
@@ -154,7 +163,12 @@ export class Smoke {
     for (let i = 2; i < 4; i++) {
       const k = Math.abs(cp[i].slipRatio);
       const a = Math.abs(cp[i].slipAngle);
-      const fk = Math.max(0, Math.min(1, (k - this.SLIP0) / (this.SLIP1 - this.SLIP0)));
+      // ground speed at this patch, in the body frame, then slip speed = ratio x that
+      const vx = st.u - st.r * cp[i].y;
+      const vy = st.v + st.r * cp[i].x;
+      const groundSpeed = Math.hypot(vx, vy);
+      const slipSpeed = k * Math.max(groundSpeed, 1.5);   // 1.5 = the floor in physics.js
+      const fk = Math.max(0, Math.min(1, (slipSpeed - this.VS0) / (this.VS1 - this.VS0)));
       const fa = Math.max(0, Math.min(1, (a - this.ANG0) / (this.ANG1 - this.ANG0)));
       const frac = Math.max(fk, fa);
       this.stats.lastSlip[i] = Math.max(k, a);
