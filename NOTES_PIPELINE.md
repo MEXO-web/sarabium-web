@@ -232,3 +232,113 @@ would have shipped as a silent nothing.
   fog, sun, tone mapping, exposure, fov and resolution in the same message.
 - When describing a frame, quote a count from the image. A description that disagrees with
   the picture is worse than no description.
+
+# Dec 12 2026 - wires, ground grain, the footway on top of the block, and the 3 km numbers
+
+Written by the agent that took over after the facades pass. Same rule as above: read this
+before touching anything, and measure the file that ships.
+
+## The tree was proven before anything was changed
+
+`9634ff7` is the baseline. From that tree, the documented rebuild order reproduces
+055016f4 byte for byte: 19,581,108 bytes, 506,996 triangles, sha256 055016f4. That includes
+the colours, because tile_small.jpg sets every roof and wall outside the detail zone. If a
+rebuild from this tree does not produce that hash, the tree is not the tree.
+
+Two inputs were missing from the first archive and both are now committed: osm_2km.osm (the
+2 km extract, 873,208 bytes) and tile_small.jpg (1000x1000 north-up imagery of the frame,
+518,665 bytes, used only to tint buildings outside the 85 m detail zone). overpass-api.de has
+permanently banned this IP; api.openstreetmap.org/api/0.6/map?bbox=... works and returned the
+2 km extract and the 3 km extract in about a second each.
+
+## What is actually in the shipping map, measured, not remembered
+
+- Detail is an 85 m bubble. filter_detail.py keeps only detail within CORE_R = 85 m of
+  (961.7, -973.1) and drops the rest: "detail kept within 85 m: 58,802, dropped: 642,630".
+  Measured density: 3.777 tris/m2 inside 85 m, 0.435 at 85-200, 0.181 at 200-420, 0.104 at
+  420-800, 0.029 beyond. The spawn is 5.9 m from the centre of the bubble, so the player sees
+  85 m of detail and 295 m of flat fronts before the fog closes.
+- The massing pass is atlas-textured already. export_web.py splits every wall into 4 m x 3 m
+  cells (wall_split.split_wall_panel), picks one of 16 facade tiles by nearest mean colour to
+  the satellite pixel, gives the ground storey a shopfront tile. It is not flat colour; what
+  stops at 85 m is geometry only (sills, awnings, recesses, shutters).
+- The level crossing is not flush. Measured on 055016f4: rails (railway primitive 2) are
+  2,082 triangles at exactly y = 0.300 for the whole track, the asphalt at the crossing is
+  0.050-0.100 median 0.060, so the lip is 240-250 mm. The flush deck exists but is only 98
+  triangles at y = 0.050 (railway primitive 3), a strip along the track x 992-1372,
+  z -1008..-445, which does not include the road crossing.
+- The map's kerb and footway sit at z = 0.145 and block.glb's street_road sits at y = 0.05.
+  The map's footway is therefore 9.5 cm ABOVE the block's road, and export_web.py deliberately
+  does not cut layer 1 inside the block rectangle ("a strip poking under the block is
+  invisible"). That assumption is false at these heights: the strip pokes through. The
+  offending triangle is kerb_and_shoulder index 47650, vertices (261.2,1017.7,0.145),
+  (358.8,1069.2,0.145), (262.3,1015.8,0.145), one 97 m triangle, colour (0.708,0.693,0.653).
+  Fix, not yet applied: cut layer 1 inside the block rectangle, or clip it, rather than
+  raising the block's road (raising it puts a step at the block edge).
+
+## Overhead wires
+
+106 lamps are placed; 46 spans between consecutive same-side lamps carry 138 conductors
+(three per span, 7.02/6.89/6.76 m, sag 0.011 x span capped 1.1 m, six segments each, a
+vertical ribbon 0.11 m deep). +1,656 triangles, +48,592 bytes. A 0.06 m ribbon rendered as a
+dashed line past 150 m because it is sub-pixel there; 0.11 m holds. Every span starts and ends
+on a pole that already passed the placement test, so nothing ends in mid-air.
+
+## Ground grain, and why it is in the shader and not in the atlas
+
+The map's asphalt and footway are flat vertex colour with no texture, which is most of why
+the far map reads as sand. The fix that costs nothing: world-space value noise applied per
+pixel, keyed to the fragment's world position instead of UVs. Three octaves (1.60 m patching,
+0.25 m and 0.055 m aggregate), the two finest fading out by 45 m because a 5 cm aggregate is
+sub-pixel past about 40 m and crawls when unfaded. No texture, no UVs, no triangles, applies
+to all 43 km at once.
+Measured on the spawn camera: high-frequency energy (image minus a 2 px blur) on plain asphalt
+0.0000 -> 0.0042, mean 0.316 -> 0.321. In zbuf.py it is `GRAIN=0` to turn off. The GLSL for
+the engine is the same three octaves in an onBeforeCompile on the map materials; it needs a
+`vWPos` varying because MeshStandardMaterial does not carry world position.
+UVs were the alternative and they do not fit: TEXCOORD_0 on the kerb layer alone is 104,607
+vertices x 8 bytes = 837 KB against 237 KB of headroom.
+
+## Pavement albedo
+
+Footway was (0.700,0.685,0.645), kerb face (0.560,0.545,0.510), kerb paint white
+(0.86,0.84,0.78). The paint times the engine's ambient plus sun is about 1.4, so it clipped to
+white and the pavement read as an untextured blown plane. Now 0.550 / 0.440 / 0.660, red
+0.52. Triangle count unchanged (508,652); the build is 19,629,704 bytes, sha256 229deda8.
+Caveat: zbuf.py never clipped at 0.86 either (peak 0.773 in that frame), so the preview cannot
+prove the engine's blowout. The proof has to be an engine frame.
+
+## The numbers for a 3 x 3 km map, and why authored geometry cannot do it
+
+The block is authored at 131,788 triangles over 140.32 m of street: 939.2 tris/m. The map's
+procedural road is 122,587 + 62,462 triangles over 43.4 km: 4.3 tris/m. That is a factor of 218.
+
+3 x 3 km centred on the block (405.60, 1089.50): osm_3km.osm, 975,862 bytes, 4,195 nodes,
+582 ways, fetched in 1.3 s from the OSM API. 73,822 m of street in 474 parts, 6 named; 21.2 km
+of it (29%) outside the existing 2 km frame. At 939.2 tris/m that is 69.3 M triangles and
+2,676 MB. A 20 MB budget covers 552 m of authored street, 0.75% of the box.
+
+The way out is instancing, not authoring. 147,644 m of frontage on both sides at a 4 m panel:
+36,911 instances. Unique kit 48 pieces x 600 tris = 28,800 tris (1.1 MB) plus instance data
+36,911 x 64 B (2.4 MB): 3.5 MB for every building in the box, against 2,676 MB unshared. What
+the GPU draws is set by the fog, not the total: about 1% of the panels are inside 380 m.
+
+## The module, measured against the real footprints
+
+1,834 footprints, 8,518 edges over 2 m, 73,980 m of frontage. Edge lengths: median 7.48 m, p10
+3.45, p90 14.79. Against a fixed module:
+  4.0 m: only 16% of frontages land within 0.30 m of a whole number of modules, mean leftover
+         0.96 m, 98% need a filler, 16,636 m of filler in total.
+  3.0 m: 20% land clean.  6.0 m: 9%.  1.0 m: mean leftover 0.25 m, max 0.50 m, 2,135 m total.
+So author the kit on a 1 m sub-grid (3/4/5/6 m panels plus a 1 m end piece). The 1 m end piece
+is also the pier between shopfronts that the owner keeps asking for: the column and the snap
+joint are the same object.
+
+## Instruments, corrected
+
+- zbuf.py's PROBE only reports the flat vertex-colour layers. It returns "nothing" on every
+  atlas-textured building pixel, because layer 7 is not in the buffer it indexes. A probe that
+  silently reports sky on a building is worse than no probe. Probe block.glb geometry, or
+  extend the buffer, before trusting a "nothing".
+- zbuf.py now takes GRAIN=0 and a per-pixel tone-map path; both are additive and the previous
+  behaviour is the default.
