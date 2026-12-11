@@ -74,8 +74,14 @@ scene.add(spawnFrame);
 const COLL = { rects: [], cell: 40, hash: new Map(), ready: false, count: 0,
                minX: -64, minZ: -2052, cellGrid: 2.0, nx: 0, nz: 0, grid: null };
 const COLLISION_ON = Q.get('coll') !== '0';
-const BODY_PTS = [[1.30, 0], [0, 0], [-1.30, 0]];   // front, middle, rear circles
-const BODY_RAD = 0.95;
+// [along, across, radius]. Corner circles first: the resolver breaks on the first hit,
+// so a corner contact must be found before a centre contact. Corners at (1.95, 0.60)
+// radius 0.40 cover the body corner (2.21, 0.875) by 2.2 cm; the price is a 14 cm
+// head-on standoff and a 12.5 cm flank standoff instead of 4 cm and 0.
+const BODY_PTS = [[1.95, 0.60, 0.40], [1.95, -0.60, 0.40],
+                  [1.30, 0, 0.95], [0, 0, 0.95], [-1.30, 0, 0.95],
+                  [-1.95, 0.60, 0.40], [-1.95, -0.60, 0.40]];
+const BODY_RAD = 0.95;   // kept for the centre circles' callers
 
 function collLocalise() {
   // world -> physics local, the exact inverse of
@@ -289,6 +295,57 @@ function blockedAt(wx, wz) {
 }
 
 const mapInfo = { ready: false };
+
+// Deliberate contact sink, not a ground-height error: 14 mm on a 313 mm radius hides the
+// hairline gap a tyre sitting exactly on the surface shows at the contact patch. Do not zero it.
+const TYRE_SINK = 0.014;
+
+// ---- ground height. The physics runs on a flat plane at y = 0, but the road surface is not
+// there: the map's asphalt sits between 0.05 and 0.09 and the block's road top is 0.050, so the
+// car was sunk 4 to 8 cm into the road. Ask the map where the road is under the car and sit on
+// that. Cast from well above, cache until the car has moved, fall back to a named constant.
+const GROUND_FALLBACK = 0.0;
+const groundTargets = [];
+const groundRay = new THREE.Raycaster();
+groundRay.far = 30;
+const DOWN_V = new THREE.Vector3(0, -1, 0);
+const groundCache = { x: 1e9, z: 1e9, y: GROUND_FALLBACK };
+let groundMisses = 0;
+// The query answers instantly but the map has edges: the asphalt runs 0.06 to 0.10 above the base
+// plane, so leaving the road is a 6 to 10 cm step in one frame. A wheel does not teleport over a
+// kerb, so the offset is rate-limited to what a suspension would allow and settles over a few
+// frames instead. Logged the first time it engages, with where.
+const GROUND_MAX_RATE = 1.5;
+let groundShown = GROUND_FALLBACK;
+let groundClampLogged = false;
+// Ground telemetry. Every sample goes into window.__groundLog (last 400), and the first
+// sample plus every change of more than 1 mm in the hit height prints one line, so a run
+// where the ground query never executes and a run where it executes and hits can never look
+// the same from outside again.
+const groundLog = [];
+let groundLogged = 0, groundLastHit = null;
+function groundRecord(wx, wz, hitY, cached) {
+  groundLog.push({ x: +wx.toFixed(2), z: +wz.toFixed(2), hitY: +hitY.toFixed(4), cached });
+  if (groundLog.length > 400) groundLog.shift();
+  const big = groundLastHit === null || Math.abs(hitY - groundLastHit) > 0.001;
+  if ((groundLogged < 20 || big) && (groundLogged < 200)) {
+    groundLogged++;
+    groundLastHit = hitY;
+    console.log('ground sample', +wx.toFixed(2), +wz.toFixed(2), 'hit', +hitY.toFixed(4), cached ? 'cached' : 'fresh');
+  }
+}
+window.__groundLog = groundLog;
+function groundAt(wx, wz) {
+  if (Math.abs(wx - groundCache.x) < 0.75 && Math.abs(wz - groundCache.z) < 0.75) { groundRecord(wx, wz, groundCache.y, true); return groundCache.y; }
+  groundRay.set(new THREE.Vector3(wx, 12, wz), DOWN_V);
+  const hits = groundTargets.length ? groundRay.intersectObjects(groundTargets, true) : [];
+  let y = GROUND_FALLBACK;
+  if (hits.length) y = hits[0].point.y;
+  else if (groundMisses++ === 0) console.warn('ground height: no hit under the car, falling back to', GROUND_FALLBACK);
+  groundCache.x = wx; groundCache.z = wz; groundCache.y = y;
+  groundRecord(wx, wz, y, false);
+  return y;
+}
 let ROADGRID = null;
 const WITH_MAP = Q.get('map') !== '0';
 if (!WITH_MAP) {
@@ -318,6 +375,8 @@ if (WITH_MAP) loadGLB('./map.glb', gltf => {
     if (o.name.toLowerCase().includes('road')) ROADGRID = buildGrid(o, 4.0);
   });
   scene.add(root);
+  mapInfo.root = root;
+  groundTargets.push(root);
   mapInfo.ready = true;
   mapInfo.meshes = meshes;
   mapInfo.tris = Math.round(tris);
@@ -346,6 +405,63 @@ if (WITH_MAP) loadGLB('./map.glb', gltf => {
   mapInfo.error = String(err);
   window.__map = mapInfo;
 });
+
+
+// ---- informal street block: placement probe. One asset, one copy, placed at the footprint
+// the map agent cut. His plan coords are (x, y) ground with z up; the map's own footprints
+// file declares the glb frame as "X = frame x, Z = -frame y", so plan (405.60, 1089.50)
+// becomes scene (405.60, -1089.50). A bearing of 27.390 deg from +x in that frame is a
+// rotation of +27.390 deg about scene Y, because scene +Z runs the other way.
+const BLOCK_AT = { x: 405.60, z: -1089.50, rotY: 27.390 * Math.PI / 180 };
+if (Q.get('block') !== '0') loadGLB('./block.glb', gltf => {
+  const root = gltf.scene;
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const c0x = box.min.x + size.x / 2, c0z = box.min.z + size.z / 2;   // bbox centre, local
+  const cc = Math.cos(BLOCK_AT.rotY), ss = Math.sin(BLOCK_AT.rotY);
+  let meshes = 0, tris = 0;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    meshes++;
+    tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+    o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) if (m) { m.envMapIntensity = 0.35; m.needsUpdate = true; }  // match the map
+  });
+  root.rotation.y = BLOCK_AT.rotY;
+  root.position.set(
+    BLOCK_AT.x + (-c0x * cc - c0z * ss),
+    -box.min.y,
+    BLOCK_AT.z + (c0x * ss - c0z * cc)
+  );
+  root.name = 'informal_block';
+  scene.add(root);
+  root.updateMatrixWorld(true);
+  const wb = new THREE.Box3().setFromObject(root);
+  window.__block = {
+    placed: true, meshes, tris: Math.round(tris),
+    localSize: size.toArray().map(v => +v.toFixed(3)),
+    localCentre: [+c0x.toFixed(3), +c0z.toFixed(3)],
+    at: { x: BLOCK_AT.x, z: BLOCK_AT.z, rotYDeg: +(BLOCK_AT.rotY * 180 / Math.PI).toFixed(3) },
+    worldBox: { min: wb.min.toArray().map(v => +v.toFixed(2)), max: wb.max.toArray().map(v => +v.toFixed(2)) }
+  };
+  console.log('informal block placed', window.__block);
+}, err => { window.__block = { error: String(err) }; console.error('block.glb failed', err); });
+
+// still-camera hook for the placement frames: stops the rAF loop rendering, points the
+// camera where it is told (including a roll-up for top-down), renders one frame, returns.
+window.__shotCam = (a, l, up) => {
+  capHold = true;
+  camera.up.set(up ? up[0] : 0, up ? up[1] : 1, up ? up[2] : 0);
+  camera.position.set(a[0], a[1], a[2]);
+  camera.lookAt(new THREE.Vector3(l[0], l[1], l[2]));
+  camera.updateMatrixWorld(true);
+  renderer.render(scene, camera);
+  camera.up.set(0, 1, 0);
+  return { pos: a.map(v => +v.toFixed(2)), look: l.map(v => +v.toFixed(2)), calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
+};
+window.__hideFog = (on) => { const f = scene.fog; scene.fog = on ? f : null; scene.traverse(o => { if (o.name === 'backstop_plane') o.visible = !on; }); return { fog: !!scene.fog }; };
 
 // ---- minimap: baked once from the road and building layers, cropped around the car
 const MINI = { px: 0.5, canvas: null, halfM: 95 };
@@ -702,8 +818,34 @@ loadGLB('./car.glb', gltf => {
     node.scale.set(1, 1, 1);
     pivot.add(node);
     node.traverse(o => { if (o.isMesh) { o.frustumCulled = false; } });
-    wheelPivots.push({ idx, pivot, node, spin: true });
+    // the wheels ride on the road, not on the body: take each hub out of the car group and place
+    // it from the physics every frame, so body pitch and heave move over the wheels
+    car.updateMatrixWorld(true);
+    const axle = car.worldToLocal(pivot.getWorldPosition(new THREE.Vector3()));
+    // the radius from the disc, per material, in the wheel's own frame: a world box is the box of
+    // a box and inflates as soon as the wheel turns (0.626 reads 0.872 at 38 rad)
+    let rad = 0;
+    const invW = new THREE.Matrix4().copy(node.matrixWorld).invert();
+    node.traverse(o => {
+      if (!o.isMesh || !o.geometry) return;
+      o.geometry.computeBoundingBox();
+      const b = o.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(invW, o.matrixWorld));
+      rad = Math.max(rad, Math.abs(b.min.y), Math.abs(b.max.y), Math.abs(b.min.z), Math.abs(b.max.z));
+    });
+    spawnFrame.attach(pivot);
+    pivot.name = nm + '_pivot';
+    wheelPivots.push({ idx, pivot, node, spin: true, axle: new THREE.Vector3(axle.x, 0, axle.z), rad });
   });
+  // Per-wheel radius, not one for all: this car's front and rear tyres are genuinely different
+  // sizes (0.313 m against 0.291 m), so a shared radius would float one axle. The check is a
+  // sanity range, not equality, because equality would be wrong for this asset.
+  if (wheelPivots.length === 4) {
+    for (const w of wheelPivots) {
+      w.yPin = w.rad - TYRE_SINK;
+      if (!(w.rad > 0.2 && w.rad < 0.4)) console.error('wheel radius out of range:', w.rad);
+    }
+    window.__wheelRadii = { radii: wheelPivots.map(w => +w.rad.toFixed(4)), yPin: wheelPivots.map(w => +w.yPin.toFixed(4)) };
+  }
   window.__carReady = true;
   warpNow();
 }, undefined, err => {
@@ -969,9 +1111,9 @@ function tick(dt) {
   if ((COLL.ready || POLY.ready) && COLLISION_ON) {
     const c = Math.cos(carSim.psi), s = Math.sin(carSim.psi);
     for (let k = 0; k < BODY_PTS.length; k++) {
-      const off = BODY_PTS[k][0];
-      const px = carSim.x + c * off, py = carSim.y + s * off;
-      const hit = POLY.ready ? nearestPolyBlock(px, py, BODY_RAD) : nearestBlock(px, py, BODY_RAD);
+      const off = BODY_PTS[k][0], lat = BODY_PTS[k][1], rad = BODY_PTS[k][2];
+      const px = carSim.x + c * off - s * lat, py = carSim.y + s * off + c * lat;
+      const hit = POLY.ready ? nearestPolyBlock(px, py, rad) : nearestBlock(px, py, rad);
       if (!hit.found) continue;
       carSim.x += hit.nx * hit.pen;
       carSim.y += hit.ny * hit.pen;
@@ -1010,15 +1152,40 @@ function frame(now) {
   const s = carSim.state();
 
   // car -> world: physics y maps to three -z, psi is CCW in the physics plane
-  car.position.set(s.x, s.heave, -s.y);
+  const gwp = spawnFrame.localToWorld(new THREE.Vector3(s.x, 0, -s.y));
+  const gyTarget = groundAt(gwp.x, gwp.z);
+  {
+    const dGy = gyTarget - groundShown, maxStep = GROUND_MAX_RATE * Math.max(dt, 1 / 120);
+    if (Math.abs(dGy) > maxStep) {
+      groundShown += Math.sign(dGy) * maxStep;
+      if (!groundClampLogged) { console.warn('ground height: clamped a', +(dGy * 100).toFixed(1), 'cm step at world', +gwp.x.toFixed(1), +gwp.z.toFixed(1)); groundClampLogged = true; }
+    } else groundShown = gyTarget;
+  }
+  const gy = groundShown;
+  // one record per rendered frame: what the car sits on and what the hubs are pinned to
+  window.__axleLog = window.__axleLog || [];
+  window.__axleLog.push({ x: +s.x.toFixed(3), z: +s.y.toFixed(3), steer: +s.steerAngle.toFixed(4),
+    gy: +gy.toFixed(4), heave: +s.heave.toFixed(4),
+    yPin: wheelPivots.length ? +wheelPivots[0].yPin.toFixed(4) : null,
+    axleY: wheelPivots.length ? +(gy + wheelPivots[0].yPin).toFixed(4) : null });
+  if (window.__axleLog.length > 600) window.__axleLog.shift();
+  car.position.set(s.x, s.heave + gy, -s.y);
   // body attitude in the CAR frame (+X forward, +Y up, +Z right):
   // YXZ = yaw, then roll about the car's forward axis, then pitch about its right axis
   car.rotation.set(s.roll, s.psi, s.pitch, 'YXZ');
+  const wcp = Math.cos(s.psi), wsp = Math.sin(s.psi);
   for (const w of wheelPivots) {
+    if (w.axle) {
+      w.pivot.position.set(s.x + w.axle.x * wcp + w.axle.z * wsp, gy + w.yPin,
+        -s.y - w.axle.x * wsp + w.axle.z * wcp);
+      w.pivot.rotation.set(0, s.psi + (w.idx < 2 ? s.steerAngle : 0), 0, 'YXZ');
+      w.node.rotation.x = -s.spin[w.idx];
+      continue;
+    }
     if (w.box) { w.pivot.rotation.set(-s.spin[w.idx], 0, 0); if (w.idx < 2) w.pivot.rotation.y = s.steerAngle; }
     else if (w.node) {
-      w.node.rotation.x = -s.spin[w.idx];                    // the wheel spins on its own axle
-      if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;       // the group steers it
+      w.node.rotation.x = -s.spin[w.idx];
+      if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;
     } else if (w.spin) {
       w.pivot.rotation.x = -s.spin[w.idx];
       if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;
@@ -1079,6 +1246,17 @@ function frame(now) {
     // and the cast: never past the first wall between the car and the camera
     const okT = camClearFraction(_camEye, camPos);
     if (okT < 1) camPos.lerpVectors(_camEye, camPos, Math.max(0.12, okT));
+    // ---- corner fallback. When the boom is blocked close to the car there is no room
+    // behind it, and pulling in alone leaves the camera inside the same wall. Instead
+    // rise toward a look-down position directly above the car, where there is nothing to
+    // be inside of: at okT 0.35 the shot is unchanged, at okT 0 the camera sits 2.6 m
+    // above the car looking down at it. Interpolated, so the change is a lift, not a jump.
+    if (okT < 0.35) {
+      const lift = Math.min(1, (0.35 - okT) / 0.35);
+      camPos.x = _camEye.x + (camPos.x - _camEye.x) * (1 - lift) * 0.55;
+      camPos.z = _camEye.z + (camPos.z - _camEye.z) * (1 - lift) * 0.55;
+      camPos.y = _camEye.y + (camPos.y - _camEye.y) * (1 - lift) + lift * 2.6;
+    }
     if (camPos.y < CAM_MIN_Y) camPos.y = CAM_MIN_Y;
     camPrev.copy(camPos);
     camera.position.copy(camPos);
@@ -1133,15 +1311,40 @@ window.__stepFrame = (dtms = 50) => {
   input.steer += (steerTarget - input.steer) * Math.min(1, dt * 14);
   tick(dt);
   const s = carSim.state();
-  car.position.set(s.x, s.heave, -s.y);
+  const gwp = spawnFrame.localToWorld(new THREE.Vector3(s.x, 0, -s.y));
+  const gyTarget = groundAt(gwp.x, gwp.z);
+  {
+    const dGy = gyTarget - groundShown, maxStep = GROUND_MAX_RATE * Math.max(dt, 1 / 120);
+    if (Math.abs(dGy) > maxStep) {
+      groundShown += Math.sign(dGy) * maxStep;
+      if (!groundClampLogged) { console.warn('ground height: clamped a', +(dGy * 100).toFixed(1), 'cm step at world', +gwp.x.toFixed(1), +gwp.z.toFixed(1)); groundClampLogged = true; }
+    } else groundShown = gyTarget;
+  }
+  const gy = groundShown;
+  // one record per rendered frame: what the car sits on and what the hubs are pinned to
+  window.__axleLog = window.__axleLog || [];
+  window.__axleLog.push({ x: +s.x.toFixed(3), z: +s.y.toFixed(3), steer: +s.steerAngle.toFixed(4),
+    gy: +gy.toFixed(4), heave: +s.heave.toFixed(4),
+    yPin: wheelPivots.length ? +wheelPivots[0].yPin.toFixed(4) : null,
+    axleY: wheelPivots.length ? +(gy + wheelPivots[0].yPin).toFixed(4) : null });
+  if (window.__axleLog.length > 600) window.__axleLog.shift();
+  car.position.set(s.x, s.heave + gy, -s.y);
   // body attitude in the CAR frame (+X forward, +Y up, +Z right):
   // YXZ = yaw, then roll about the car's forward axis, then pitch about its right axis
   car.rotation.set(s.roll, s.psi, s.pitch, 'YXZ');
+  const wcp = Math.cos(s.psi), wsp = Math.sin(s.psi);
   for (const w of wheelPivots) {
+    if (w.axle) {
+      w.pivot.position.set(s.x + w.axle.x * wcp + w.axle.z * wsp, gy + w.yPin,
+        -s.y - w.axle.x * wsp + w.axle.z * wcp);
+      w.pivot.rotation.set(0, s.psi + (w.idx < 2 ? s.steerAngle : 0), 0, 'YXZ');
+      w.node.rotation.x = -s.spin[w.idx];
+      continue;
+    }
     if (w.box) { w.pivot.rotation.set(-s.spin[w.idx], 0, 0); if (w.idx < 2) w.pivot.rotation.y = s.steerAngle; }
     else if (w.node) {
-      w.node.rotation.x = -s.spin[w.idx];                    // the wheel spins on its own axle
-      if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;       // the group steers it
+      w.node.rotation.x = -s.spin[w.idx];
+      if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;
     } else if (w.spin) {
       w.pivot.rotation.x = -s.spin[w.idx];
       if (w.idx < 2) w.pivot.rotation.y = s.steerAngle;
@@ -1159,6 +1362,12 @@ window.__stepFrame = (dtms = 50) => {
     if (dS > maxDS) { const k = maxDS / dS; camPos.set(eyeS.x + dx * k, eyeS.y + dy * k, eyeS.z + dz * k); }
     const okS = camClearFraction(eyeS, camPos);
     if (okS < 1) camPos.lerpVectors(eyeS, camPos, Math.max(0.12, okS));
+    if (okS < 0.35) {                       // same corner fallback as the chase path
+      const liftS = Math.min(1, (0.35 - okS) / 0.35);
+      camPos.x = eyeS.x + (camPos.x - eyeS.x) * (1 - liftS) * 0.55;
+      camPos.z = eyeS.z + (camPos.z - eyeS.z) * (1 - liftS) * 0.55;
+      camPos.y = eyeS.y + (camPos.y - eyeS.y) * (1 - liftS) + liftS * 2.6;
+    }
   }
   camPrev.copy(camPos);
   camera.position.copy(camPos);
