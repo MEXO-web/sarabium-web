@@ -2,6 +2,30 @@
 
 Numbers here were measured on the live build unless a line says otherwise.
 
+## Car paint: metalness 1, roughness 1 from the GLB (material fixed 2026-12-11)
+
+- car.glb ships the `body` material with metalness 1 and roughness 1: fully metallic and
+  fully rough. There is no diffuse response, so the paint is pure environment reflection
+  and every facet of the body reads. `body` is now metalness 0.25, roughness 0.45 in
+  src/main.js. `glass` is still 1 / 1 and untouched.
+- The look pass does not flat-shade the car. Every car material has flatShading false;
+  `tagCar` in look.js only sets castShadow, receiveShadow and envMapIntensity. The map's
+  flat shading is keyed off map layer names and cannot reach the car.
+
+## Body panels are folded, not smooth (open, geometry)
+
+- The body's normals arrive per face: on the first body triangle the vertex normal equals
+  the geometric face normal (dot 1.0000), and 88 percent of the positions that appear more
+  than once carry different normals (135,978 of 154,523 over seven meshes). The shut lines
+  and the glass edges are hard in the asset.
+- Recomputed normals with the panels welded and a 40 degree crease angle remove the
+  faceting but do NOT remove the wavy crease across the front door: it is a fold in the
+  surface, not a shading artefact. Front door outer skin, edges between adjacent outward
+  faces: median bend 8.8 deg, 90th percentile 25.1, 99th 43.2, 516 edges over 15 deg and
+  179 over 25 deg. Boot lid, same measure: 90th percentile 14.9, 160 over 15, 21 over 25.
+  (The door count includes the window frame and handle area, so treat it as an upper
+  bound.) The fix is to repair that panel's mesh, not the normals.
+
 ## Tyre 1.1 cm outside the wing at full lock (accepted, 2026-12-11)
 
 - Car lock is 14.0 deg (`profiles.json`, "drift" profile, `steer_max_deg`).
