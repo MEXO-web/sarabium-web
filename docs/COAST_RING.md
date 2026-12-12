@@ -81,3 +81,31 @@ the world, and a raised promenade with steps down to the sand is what this coast
 like anyway. A only becomes worth spending if we want more than about 1.3 m of fall, or if the
 sea needs to go further out than 314 m, and when it is spent it should be spent once, with the
 strip's final footprint known, not while the strip is still moving.
+
+## Decision, 12 December 2026: B
+
+Chosen by Ahmed, and for a reason beyond the costs above. His standing rule for this project is
+that the look comes from the GTA V reference rather than from anyone's taste, and the reference he
+approved for this coast is Vespucci. Vespucci's ocean front walk is a raised promenade with a sea
+wall, a railing and steps down to the sand; it is not a beach you walk onto straight from the
+road. So B is not a workaround for the ring, it is what the reference already shows, and the ring
+is what forced us to notice the coast had been built flat.
+
+A was rejected for now because it moves the edge of the world and leaves a player able to walk out
+onto a sea that is a mesh rather than a volume, which is a worse defect than a flat beach and
+harder to explain. C was rejected as not enough on its own.
+
+Sequencing: nothing of B starts before the 11:00 report, because the frames in hand are of the
+strip as it stands, and a half-built promenade at eleven would be neither a good picture nor a
+finished one.
+
+Shape to build, when it starts: esplanade and boardwalk as a deck at 1.2 m, a retaining wall along
+its north edge, steps down to the sand, boardwalk as a deck rather than a band of pavement, the
+umbrella, towel, bin and lifeguard bands up with it, and the sand's swells kept, falling from the
+new level to the waterline.
+
+## A diagnostic worth keeping
+
+Every umbrella foot within 9 cm of every other is the tell that says flat plane. It is a better
+test than any gradient measurement, because it measures the thing a photograph shows: if the
+furniture all stands at one height, the ground under it is a table.
