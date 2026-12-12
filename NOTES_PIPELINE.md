@@ -454,3 +454,17 @@ its direction through the whole pipeline; a magnitude plus a later guess is the 
   by distance and by view angle, and drop anything the view cannot resolve.
 - **`flatShading: false` renders the sand black** because the exported geometry carries no shared
   vertex normals. Give the surface an analytic normal (the authored section slope) instead.
+
+## Two defaults for one quantity (12 Dec, from Main)
+
+The engine's waterline default was `-625` and the generator's `COAST_X` was `-650`. The sand
+shader therefore put the wet/dry line 25 m inland of the water that actually ships, and nobody
+found out until a beach frame looked odd. That is the third fault of this shape tonight, with
+the mass 0.02 m in front of the wall and the frame members sharing a plane: **two files each
+owning a default for the same quantity**. One of them is wrong by construction, and the error
+is silent because both files are self-consistent.
+
+Rule: a quantity that two files need is owned by one file. The other reads it, or imports it,
+or asserts it on load. If it must be duplicated, the duplicate carries the value and the name
+of the file it copies, and the engine prints both on load so a mismatch is visible in the
+console line rather than in a frame. Check the console line before believing a frame.

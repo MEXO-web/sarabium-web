@@ -193,22 +193,26 @@ function pavify(mat) {
           float dist = distance(vWp, cameraPosition);
           float nearf = 1.0 - smoothstep(8.0, 26.0, dist);
           float midf  = 1.0 - smoothstep(26.0, 70.0, dist);
-          // 1.20 x 0.60 m slabs in running bond
-          float row = floor(vWp.y / 0.60);
-          float xs = vWp.x + mod(row, 2.0) * 0.60;
-          float fx = fract(xs / 1.20), fy = fract(vWp.y / 0.60);
-          float dx = min(fx, 1.0 - fx) * 1.20;
-          float dy = min(fy, 1.0 - fy) * 0.60;
+          // 0.60 x 0.30 m setts in running bond. At 1.20 x 0.60 the paving read as floor tiles
+          // rather than as paving, and the eye stopped on the floor instead of running to the
+          // buildings and the sea.
+          float row = floor(vWp.y / 0.30);
+          float xs = vWp.x + mod(row, 2.0) * 0.30;
+          float fx = fract(xs / 0.60), fy = fract(vWp.y / 0.30);
+          float dx = min(fx, 1.0 - fx) * 0.60;
+          float dy = min(fy, 1.0 - fy) * 0.30;
           float wx = fwidth(xs), wy = fwidth(vWp.y);
-          float jx = 1.0 - smoothstep(0.008, 0.008 + wx * 1.5, dx);
-          float jy = 1.0 - smoothstep(0.008, 0.008 + wy * 1.5, dy);
+          float jx = 1.0 - smoothstep(0.005, 0.005 + wx * 1.5, dx);
+          float jy = 1.0 - smoothstep(0.005, 0.005 + wy * 1.5, dy);
           float joint = max(jx, jy);
           // wear: 2.4 m and 0.45 m octaves, never at full strength, fading with distance
-          float wear = (vnp(vWp.xy * 0.42) - 0.5) * 0.11 * midf
-                     + (vnp(vWp.xy * 2.20) - 0.5) * 0.05 * nearf;
+          float wear = (vnp(vWp.xy * 0.42) - 0.5) * 0.08 * midf
+                     + (vnp(vWp.xy * 2.20) - 0.5) * 0.04 * nearf;
           // a wider, softer stain band at ~7 m so the surface is not one value across 14.5 m
-          float stain = (vnp(vWp.xy * 0.085) - 0.5) * 0.09;
-          gl_FragColor.rgb *= clamp((1.0 + wear + stain) * (1.0 - 0.34 * joint), 0.55, 1.35);
+          float stain = (vnp(vWp.xy * 0.085) - 0.5) * 0.06;
+          // A joint is a shadow, not a line: 16 percent darker, not 34. At 34 the pavement was
+          // the highest-contrast object in the frame and pulled the eye into the floor.
+          gl_FragColor.rgb *= clamp((1.0 + wear + stain) * (1.0 - 0.16 * joint), 0.55, 1.35);
         }
         #include <dithering_fragment>`);
   };
@@ -425,7 +429,15 @@ loader.load('../work/full_blockout.glb', (gltf) => {
         mat = new THREE.MeshStandardMaterial({ color: c, roughness: isAsphalt ? 0.97 : 0.94,
                                                metalness: 0.0, flatShading: true });
         if (isAsphalt) { mat.envMapIntensity = 0.0; asphaltMats++; }
-        if (isPave) { pavify(mat); mat.roughness = 0.93; mat.envMapIntensity = 0.25; }
+        if (isPave) {
+          // Muted and slightly grey: the glb colour G2 (0.331, 0.254, 0.133) is a yellow-tan that
+          // competes with the sand behind it. Pull it 65 percent toward its own luminance at the
+          // same value, so the paving is a neutral ground plane the buildings sit on.
+          const L = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+          const t = 0.85;
+          mat.color.setRGB(c.r * (1 - t) + L * t, c.g * (1 - t) + L * t, c.b * (1 - t) + L * t);
+          pavify(mat); mat.roughness = 0.93; mat.envMapIntensity = 0.25;
+        }
         if (isFacade(c)) { bandify(mat); facadeMats++; }
       }
       const mesh = new THREE.Mesh(o.geometry, mat);
@@ -467,12 +479,18 @@ loader.load('../work/full_blockout.glb', (gltf) => {
           if (/sf_(back|counter|goods|floor|interior|dark)/.test(m.name)) {
             m.color.multiplyScalar(0.26); m.roughness = 0.92; m.metalness = 0.0;
           }
+          if (m.name === 'mr_reveal') { m.color.setRGB(0.300, 0.283, 0.258); }
+          if (m.name === 'mr_stone_pale') { m.color.setRGB(0.390, 0.365, 0.330); }
+          if (m.name === 'mr_frame') { m.color.setRGB(0.380, 0.365, 0.335); }
+          // mr_tile is the pale fascia band above the glazing and it is the single element that
+          // makes the shopfront ribbon read pale at 40 m. Kept textured, taken down in value.
+          if (m.name === 'mr_tile') { m.color.multiplyScalar(0.58); m.roughness = 0.90; }
           if (m.name === 'mr_glass_sky') { m.color.multiplyScalar(0.12); m.roughness = 0.55; m.envMapIntensity = 0.10; }
         }
       });
       const SIGN_PAL = [
-        [0.520, 0.480, 0.400], [0.500, 0.200, 0.170], [0.420, 0.440, 0.300],
-        [0.300, 0.360, 0.440], [0.580, 0.520, 0.380], [0.360, 0.300, 0.280]
+        [0.360, 0.330, 0.275], [0.350, 0.140, 0.120], [0.290, 0.310, 0.210],
+        [0.210, 0.250, 0.310], [0.410, 0.360, 0.265], [0.250, 0.210, 0.195]
       ];
       const wins = [], bays_list = [];
       let bays = 0, builds = 0;
@@ -491,15 +509,30 @@ loader.load('../work/full_blockout.glb', (gltf) => {
           // Sign band: the glb's sign texture is a red/yellow/blue stripe that repeats on every
           // bay and reads as a barber pole down the street. Replace it with a flat painted board
           // tinted from a muted palette, so each shop is one colour and the run stops repeating.
+          // The clone shares its materials with the source, so tinting the material in place
+          // tints every bay with whichever bay was written last - a per-bay palette that renders
+          // as one colour. Clone the sign material for each bay before tinting it.
           inner.traverse((o) => {
             if (!o.isMesh) return;
-            for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
-              if (!m || m.name !== 'mr_sign_1') continue;
+            if (Array.isArray(o.material)) {
+              o.material = o.material.map((m) => {
+                if (!m || m.name !== 'mr_sign_1') return m;
+                const mm = m.clone();
+                const p = SIGN_PAL[(bays + i) % SIGN_PAL.length];
+                mm.map = null;
+                mm.color.setRGB(p[0], p[1], p[2]);
+                mm.roughness = 0.88;
+                mm.needsUpdate = true;
+                return mm;
+              });
+            } else if (o.material && o.material.name === 'mr_sign_1') {
+              const mm = o.material.clone();
               const p = SIGN_PAL[(bays + i) % SIGN_PAL.length];
-              m.map = null;
-              m.color.setRGB(p[0], p[1], p[2]);
-              m.roughness = 0.88;
-              m.needsUpdate = true;
+              mm.map = null;
+              mm.color.setRGB(p[0], p[1], p[2]);
+              mm.roughness = 0.88;
+              mm.needsUpdate = true;
+              o.material = mm;
             }
           });
           inner.rotation.x = Math.PI / 2;
