@@ -16,7 +16,7 @@
  * dropped on the next navigation, so the cache settles at about 30 MB instead
  * of growing with every publish.
  */
-const CACHE = 'sarabium-1';
+const CACHE = 'sarabium-2';
 const BUILD_DIR = /\/b\/[0-9a-f]{6,}\//;
 const BUILD_PAGE = /\/b\/[0-9a-f]{6,}\/index\.html$/;
 const BUILD_NAV = /\/b\/([0-9a-f]{6,})\/(?:index\.html)?$/;
@@ -104,6 +104,18 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/build.json')) return;
+
+  /* b/latest/ is what the entry page asks for when it cannot read build.json.
+     It resolves to the newest build this worker actually holds, so an offline
+     start lands on a build that exists instead of a hash nobody downloaded. */
+  if (request.mode === 'navigate' && /\/b\/latest\/?$/.test(url.pathname)) {
+    event.respondWith((async () => {
+      const hit = await newestCachedBuildPage();
+      if (hit) return hit;
+      return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font:16px/1.5 system-ui;padding:24px"><p>Sarabium is offline and nothing is cached yet.</p><p>Connect to the internet and reload.</p>', { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    })());
+    return;
+  }
 
   if (request.mode === 'navigate') {
     const nav = url.pathname.match(BUILD_NAV);

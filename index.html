@@ -5,39 +5,55 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Sarabium</title>
-<style>html,body{margin:0;height:100%;background:#f2f2f0}</style>
+<style>html,body{margin:0;height:100%;background:#f2f2f0}#msg{font:16px/1.5 system-ui,sans-serif;padding:24px;color:#111}#msg button{font:inherit;padding:10px 16px;margin-top:8px}#msg .sub{color:#666;font-size:13px;margin-top:12px}</style>
 </head>
 <body>
+<div id="msg"></div>
 <script>
-/* Stable entry. Never needs a cache-busting URL: it reads build.json fresh
-   and loads that build from its own directory, so no file it uses can be stale. */
+/* Stable entry. It never navigates on a hash it did not just read.
+   Online: build.json is fetched with no-store and the hash in it is the only
+   thing we will follow. Offline or on a server error: it asks the service
+   worker for the newest build it actually has cached, at b/latest/, and if
+   there is nothing cached it says so instead of quietly serving an old build. */
 (function () {
-  var LAST = 'fd3185648038';
   var done = false;
-  /* Offline support: register the service worker before leaving for the build
-     directory. It caches the build once, then serves it with no network. */
+  var msg = document.getElementById('msg');
   var reg = ('serviceWorker' in navigator)
     ? navigator.serviceWorker.register('./sw.js').catch(function () {})
     : Promise.resolve();
 
   function go(b) {
     if (done) return;
+    if (!(b && /^[0-9a-f]{7,40}$/.test(b))) { offline(); return; }
     done = true;
-    b = (b && /^[0-9a-f]{7,40}$/.test(b)) ? b : LAST;
     var left = false;
-    function jump() {
-      if (left) return;
-      left = true;
-      location.replace('b/' + b + '/');
-    }
+    function jump() { if (left) return; left = true; location.replace('b/' + b + '/'); }
     var t = setTimeout(jump, 500);
     reg.then(function () { clearTimeout(t); jump(); });
   }
-  setTimeout(function () { go(LAST); }, 2500);
-  fetch('build.json?_=' + Date.now(), { cache: 'no-store' })
-    .then(function (r) { return r.json(); })
-    .then(function (j) { go(j && j.build); })
-    .catch(function () { go(LAST); });
+
+  function offline() {
+    if (done) return;
+    done = true;
+    location.replace('b/latest/');
+  }
+
+  function fail(reason) {
+    done = false;
+    msg.innerHTML = '<p>Sarabium could not reach the server.</p>' +
+      '<p><button id="retry">Try again</button></p>' +
+      '<p class="sub">' + (reason || '') + '</p>';
+    document.getElementById('retry').onclick = function () { done = false; start(); };
+  }
+
+  function start() {
+    fetch('build.json?_=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('build.json ' + r.status); return r.json(); })
+      .then(function (j) { go(j && j.build); })
+      .catch(function () { offline(); });
+  }
+  start();
+  setTimeout(function () { if (!done) fail('still waiting for the build pointer'); }, 12000);
 })();
 </script>
 </body>
