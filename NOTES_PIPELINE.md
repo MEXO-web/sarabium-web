@@ -513,3 +513,19 @@ not cosmetic: it decides the material recipe. The two rules, quoted from `/tmp/s
 
 Anything the coast ships as a separate file must follow these names from the first export, or it
 renders in the wrong recipe and the frame lies about the file.
+
+## The working directory is not the thing that ships
+
+Seventh form of the same defect, 12 Dec: a file that exists in the working directory and not in
+the shipped bundle. viewer.html fetches ../work/frontage.json inside the same Promise.all as the
+shopfront GLB, so a zip that carried full_blockout.glb but not frontage.json would have 404ed,
+rejected the Promise.all, and loaded the preview with no shopfront row at all while
+window.__ASSETPENDING__ stayed true. Nothing in the frame would have said so.
+
+The family, all one defect: a material defined in another file (the water shader that failed to
+compile because a helper lived only in the sand material); a default held in two places (the
+waterline at -625 and -650); a span drawn at a fixed 40 m regardless of the next pole; a pickle
+written only under a flag; a texture whose UVs are dropped in one exporter and not the other.
+Before shipping, list every path the shipped page fetches and check each one is in the bundle.
+The list is in the page, not in your head: grep the fetch and import calls out of the entry
+point and its loaders.
