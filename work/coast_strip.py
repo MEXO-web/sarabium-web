@@ -171,8 +171,13 @@ def sand_y(x, z):
     survives distance, unlike the 5 cm grain that fades out by 45 m."""
     t = min(1.0, max(0.0, (z - Z_BOARD1) / SAND))
     y = Y_SAND_TOP + (Y_WATER - Y_SAND_TOP) * (t ** 1.35)
-    y += 0.030 * math.sin((z - Z_BOARD1) * 0.42 + 1.7) * (1.0 - 0.55 * t)
-    y += 0.018 * math.sin((z - Z_BOARD1) * 1.13 + x * 0.07)
+    # Both swells fade to nothing at the waterline. Left at full amplitude the sand reached
+    # -0.023 in the troughs while the sea surface's own trough is 0.002, so the beach broke the
+    # surface in patches along the shore and read as islands. At the shore the sand is now
+    # exactly Y_WATER and the water covers it.
+    fade = (1.0 - t) ** 1.5
+    y += 0.030 * math.sin((z - Z_BOARD1) * 0.42 + 1.7) * (1.0 - 0.55 * t) * fade
+    y += 0.018 * math.sin((z - Z_BOARD1) * 1.13 + x * 0.07) * fade
     return y
 
 
