@@ -388,8 +388,16 @@ def main():
 
     # --- GLB -------------------------------------------------------------------------------
     blob = bytearray()
-    views, accs, meshes, nodes = [], [], [], []
-    mat = len(meshes)
+    views, accs, meshes, nodes, materials = [], [], [], [], []
+    # ONE MATERIAL PER LAYER. This shipped with a single shared material for all six meshes and
+    # it rendered almost white in the game's own renderer: the look pass treats materials, not
+    # meshes, so it could not give sand, pavement, road and water different treatment, and the
+    # ground recipe multiplies the material colour once per mesh it is applied to, so one shared
+    # colour got multiplied about five times over before it was drawn. The town map carries 47
+    # materials for the same reason. Roughness is per layer because wet sand at the waterline and
+    # dry sand are not the same surface; the renderer overrides water to 0.22 on its name rule.
+    _ROUGH = {'ground_pavement': 0.92, 'road_surface_coast': 0.90, 'ground_sand': 0.95,
+              'water_coast': 0.22, 'kerb_and_shoulder': 0.90, 'street_props_beach': 0.75}
     for name, L in LAYERS.items():
         v = np.array(L['v'], dtype=np.float32)
         c = np.array(L['c'], dtype=np.float32)
@@ -412,8 +420,15 @@ def main():
         accs.append({'bufferView': cv, 'componentType': 5126, 'count': len(c), 'type': 'VEC3'})
         a_idx = len(accs)
         accs.append({'bufferView': iv, 'componentType': 5125, 'count': len(idx), 'type': 'SCALAR'})
+        materials.append({'name': name + '_vertex_colour',
+                          'pbrMetallicRoughness': {
+                              'baseColorFactor': [1, 1, 1, 1],
+                              'metallicFactor': 0.0,
+                              'roughnessFactor': _ROUGH.get(name, 0.9)},
+                          'doubleSided': False})
         meshes.append({'name': name, 'primitives': [{
-            'attributes': {'POSITION': a_pos, 'COLOR_0': a_col}, 'indices': a_idx, 'material': 0}]})
+            'attributes': {'POSITION': a_pos, 'COLOR_0': a_col}, 'indices': a_idx,
+            'material': len(materials) - 1}]})
         nodes.append({'mesh': len(meshes) - 1, 'name': name})
 
     js = {
@@ -422,10 +437,7 @@ def main():
         'scenes': [{'nodes': list(range(len(nodes)))}],
         'nodes': nodes,
         'meshes': meshes,
-        'materials': [{'name': 'ground_vertex_colour',
-                       'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1],
-                                                'metallicFactor': 0.0, 'roughnessFactor': 0.92},
-                       'doubleSided': False}],
+        'materials': materials,
         'accessors': accs,
         'bufferViews': views,
         'buffers': [{'byteLength': len(blob)}],
