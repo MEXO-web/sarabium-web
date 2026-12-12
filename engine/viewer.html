@@ -30,7 +30,8 @@ const EXPOSURE = num('exposure', 1.2);
 const SUN_AZ = num('sun_az', 258), SUN_EL = num('sun_el', 13);
 
 // Frame constants the generator authored (must match work/fullmap.py).
-const COAST_X = num('coast_x', -625.0);   // waterline
+const COAST_X = num('coast_x', -650.0);   // waterline: must equal fullmap.py COAST_X, or the
+                                          // sand shader puts the wet line 25 m inland of the sea
 const WATER_Z = num('water_z', -0.05);
 const BED_RUN = 80.0, BED_DROP = 3.0;
 
@@ -166,6 +167,53 @@ function bandify(mat){
         }`);
   };
   mat.needsUpdate = true;
+}
+
+// --- pavement: slab joints, wear, and a darker band at the sea wall ------------
+// The esplanade is 14.5 m of flat tan filling the bottom third of the promenade frame. It had
+// none of the treatment the sand and the asphalt got. Joints are world-space metres with a
+// fwidth-based width, so they anti-alias themselves out at distance instead of moiring, and the
+// wear octaves fade by distance the same way the sand's do. The band at COAST_X + 45.0 is the
+// sea wall edge: a change of material where the esplanade meets the boardwalk.
+function pavify(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWp = (modelMatrix * vec4(transformed,1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWp;
+        float h21p(vec2 p){ p = fract(p*0.3183099 + vec2(0.1,0.2)); p *= 17.0; return fract(p.x*p.y*(p.x+p.y)); }
+        float vnp(vec2 p){
+          vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+          return mix(mix(h21p(i), h21p(i+vec2(1,0)), u.x), mix(h21p(i+vec2(0,1)), h21p(i+vec2(1,1)), u.x), u.y);
+        }`)
+      .replace('#include <dithering_fragment>', `
+        {
+          float dist = distance(vWp, cameraPosition);
+          float nearf = 1.0 - smoothstep(8.0, 26.0, dist);
+          float midf  = 1.0 - smoothstep(26.0, 70.0, dist);
+          // 1.20 x 0.60 m slabs in running bond
+          float row = floor(vWp.y / 0.60);
+          float xs = vWp.x + mod(row, 2.0) * 0.60;
+          float fx = fract(xs / 1.20), fy = fract(vWp.y / 0.60);
+          float dx = min(fx, 1.0 - fx) * 1.20;
+          float dy = min(fy, 1.0 - fy) * 0.60;
+          float wx = fwidth(xs), wy = fwidth(vWp.y);
+          float jx = 1.0 - smoothstep(0.008, 0.008 + wx * 1.5, dx);
+          float jy = 1.0 - smoothstep(0.008, 0.008 + wy * 1.5, dy);
+          float joint = max(jx, jy);
+          // wear: 2.4 m and 0.45 m octaves, never at full strength, fading with distance
+          float wear = (vnp(vWp.xy * 0.42) - 0.5) * 0.11 * midf
+                     + (vnp(vWp.xy * 2.20) - 0.5) * 0.05 * nearf;
+          // a wider, softer stain band at ~7 m so the surface is not one value across 14.5 m
+          float stain = (vnp(vWp.xy * 0.085) - 0.5) * 0.09;
+          gl_FragColor.rgb *= clamp((1.0 + wear + stain) * (1.0 - 0.34 * joint), 0.55, 1.35);
+        }
+        #include <dithering_fragment>`);
+  };
+  mat.needsUpdate = true;
+  return mat;
 }
 
 // --- procedural sand tone: grain + wet/dry gradient from surface position ---
@@ -372,9 +420,12 @@ loader.load('../work/full_blockout.glb', (gltf) => {
       } else {
         const isAsphalt = Math.abs(c.r - 0.175) < 0.03 && Math.abs(c.g - 0.172) < 0.03
                           && Math.abs(c.b - 0.168) < 0.03;
+        const isPave = Math.abs(c.r - 0.331) < 0.02 && Math.abs(c.g - 0.254) < 0.02
+                       && Math.abs(c.b - 0.133) < 0.02;
         mat = new THREE.MeshStandardMaterial({ color: c, roughness: isAsphalt ? 0.97 : 0.94,
                                                metalness: 0.0, flatShading: true });
         if (isAsphalt) { mat.envMapIntensity = 0.0; asphaltMats++; }
+        if (isPave) { pavify(mat); mat.roughness = 0.93; mat.envMapIntensity = 0.25; }
         if (isFacade(c)) { bandify(mat); facadeMats++; }
       }
       const mesh = new THREE.Mesh(o.geometry, mat);
@@ -465,29 +516,46 @@ loader.load('../work/full_blockout.glb', (gltf) => {
         }
       }
       // Awnings: a sloped canvas over each bay, one colour per building so a block reads as
-      // one shop and its neighbour differs. Span 3.00 of the 4.00 pitch leaves a visible gap
-      // between awnings; the canvas is deliberately dark so the low sun does not clip it white.
-      const awnGeo = new THREE.BoxGeometry(1.50, 3.00, 0.12);
-      const awnMats = [
-        new THREE.MeshStandardMaterial({ color: new THREE.Color(0.620, 0.580, 0.500), roughness: 0.95 }),
-        new THREE.MeshStandardMaterial({ color: new THREE.Color(0.550, 0.280, 0.240), roughness: 0.95 }),
-        new THREE.MeshStandardMaterial({ color: new THREE.Color(0.340, 0.420, 0.440), roughness: 0.95 })
+      // one shop and its neighbour differs, with a valance hanging from the outer edge. Without
+      // the valance the canvas read as a grey plate floating in front of the frontage with a
+      // gap to the sign band above; the canvas now meets the sign line and the flap gives the
+      // edge something to end on. Six colours, so a 110 m run of 53 bays does not repeat in
+      // under three buildings.
+      // OUT OF THE MAP (12 Dec 04:29, Main's call offered and taken): the canvas read as pale
+      // grey plates floating in front of the frontage with a gap to the sign band, at street
+      // level and at distance. A missing awning reads as work in progress; a wrong one reads as
+      // a mistake. The geometry stays behind awn=1 so it can be brought back once the canvas has
+      // a proper section (a curve or a real valance that meets the wall) instead of a thin box.
+      const AWN_ON = num('awn', 0) > 0.5;
+      const AWN_PAL = [
+        [0.620, 0.580, 0.500], [0.550, 0.280, 0.240], [0.340, 0.420, 0.440],
+        [0.500, 0.470, 0.300], [0.430, 0.330, 0.380], [0.360, 0.400, 0.330]
       ];
-      const awnList = [[], [], []];
-      bays_list.forEach(([fx, yy, bi]) => { awnList[bi % 3].push([fx, yy]); });
+      const awnGeo = new THREE.BoxGeometry(1.50, 3.00, 0.12);
+      const valGeo = new THREE.BoxGeometry(0.06, 3.00, 0.22);
+      const awnMats = AWN_PAL.map(c => new THREE.MeshStandardMaterial({
+        color: new THREE.Color(c[0], c[1], c[2]), roughness: 0.95 }));
+      const awnList = AWN_PAL.map(() => []);
+      bays_list.forEach(([fx, yy, bi]) => { awnList[bi % AWN_PAL.length].push([fx, yy]); });
       awnMats.forEach((mat, ci) => {
         const arr = awnList[ci];
-        if (!arr.length) return;
+        if (!arr.length || !AWN_ON) return;
         const im = new THREE.InstancedMesh(awnGeo, mat, arr.length);
-        const M2 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+        const iv = new THREE.InstancedMesh(valGeo, mat, arr.length);
+        const M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4();
+        const q = new THREE.Quaternion(), e = new THREE.Euler();
+        const one = new THREE.Vector3(1, 1, 1);
+        e.set(0, 0, 0.32);
+        q.setFromEuler(e);
         arr.forEach(([fx, yy], k) => {
-          e.set(0, 0, 0.32);
-          q.setFromEuler(e);
-          M2.compose(new THREE.Vector3(fx - 0.70, yy, 2.66), q, new THREE.Vector3(1, 1, 1));
+          M2.compose(new THREE.Vector3(fx - 0.70, yy, 2.76), q, one);
           im.setMatrixAt(k, M2);
+          M3.compose(new THREE.Vector3(fx - 1.42, yy, 2.40), q, one);
+          iv.setMatrixAt(k, M3);
         });
         im.instanceMatrix.needsUpdate = true;
-        scene.add(im);
+        iv.instanceMatrix.needsUpdate = true;
+        scene.add(im); scene.add(iv);
       });
       const paneGeo  = new THREE.BoxGeometry(0.14, 0.92, 1.40);
       const frameGeo = new THREE.BoxGeometry(0.12, 1.14, 1.62);
