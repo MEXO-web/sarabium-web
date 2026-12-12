@@ -1,0 +1,636 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>sarabium engine frame</title>
+<style>html,body{margin:0;padding:0;overflow:hidden;background:#0b0d10}canvas{display:block}</style>
+<style>
+#study-banner{position:fixed;left:0;right:0;top:0;z-index:9999;background:rgba(18,18,18,.82);color:#fff;
+ font:600 15px/1.45 -apple-system,system-ui,'Segoe UI',Tahoma,sans-serif;direction:rtl;text-align:center;
+ padding:10px 14px;backdrop-filter:blur(4px)}
+#study-banner small{display:block;font-weight:400;font-size:12.5px;opacity:.82;margin-top:3px}
+</style>
+<div id="study-banner">دي دراسة للشاطئ والممشى، مش المدينة نفسها
+<small>الرصيف القريب فاضي، وأثاث الشاطئ صغير وبعيد</small></div>
+</head>
+<body>
+<script type="module">
+import * as THREE from './three.module.js';
+import { GLTFLoader } from './loaders/GLTFLoader.js';
+
+// ---------------------------------------------------------------------------
+// Frame parameters come from the query string so a frame is reproducible:
+//   ex,ey,ez  eye position (frame coords: x east, y north, z up)
+//   tx,ty,tz  target
+//   fov       vertical fov in degrees
+//   w,h       pixel size
+// ---------------------------------------------------------------------------
+const Q = new URLSearchParams(location.search);
+const num = (k, d) => (Q.has(k) ? parseFloat(Q.get(k)) : d);
+const W = num('w', 1400), H = num('h', 800);
+const EYE = new THREE.Vector3(num('ex', -628), num('ey', -8), num('ez', 1.62));
+const TGT = new THREE.Vector3(num('tx', -700), num('ty', -14), num('tz', -0.55));
+const FOV = num('fov', 65);
+const EXPOSURE = num('exposure', 1.2);
+const SUN_AZ = num('sun_az', 258), SUN_EL = num('sun_el', 13);
+
+// Frame constants the generator authored (must match work/fullmap.py).
+const COAST_X = num('coast_x', -650.0);   // waterline: must equal fullmap.py COAST_X, or the
+                                          // sand shader puts the wet line 25 m inland of the sea
+const WATER_Z = num('water_z', -0.05);
+const BED_RUN = 80.0, BED_DROP = 3.0;
+
+const azr = SUN_AZ * Math.PI / 180, elr = SUN_EL * Math.PI / 180;
+const SUNDIR = new THREE.Vector3(Math.sin(azr) * Math.cos(elr), Math.cos(azr) * Math.cos(elr), Math.sin(elr)).normalize();
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = EXPOSURE;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+// Atmosphere on the geometry, not only on the water. Without this the city never fades with
+// distance and the downtown reads as a black silhouette down a long road.
+const FOG_COL = new THREE.Color(0.82, 0.77, 0.68);
+scene.fog = new THREE.Fog(FOG_COL, 500, 1700);
+const camera = new THREE.PerspectiveCamera(FOV, W / H, 0.5, 9000);
+camera.up.set(0, 0, 1);                       // the generator is Z-up; keep the data as-is
+camera.position.copy(EYE);
+camera.lookAt(TGT);
+
+// --- lighting: one directional sun plus sky ambient (GTA V graphics study) ---
+const sun = new THREE.DirectionalLight(0xffe6c0, num('sun_i', 3.15));
+sun.position.copy(SUNDIR).multiplyScalar(600).add(TGT);
+sun.target.position.copy(TGT);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+const sc = sun.shadow.camera;
+// Fit the shadow box to the frame, not to the map. At a 13 degree sun the light is only
+// 135 m above the target, so a wide box spends its texels on ground nobody sees and
+// grazing shadows collapse into bias. 300 m across at 2048 is 0.15 m per texel.
+const SHADOW_SPAN = num('shadow_span', 150);
+sc.near = 1; sc.far = 2600;
+sc.left = -SHADOW_SPAN; sc.right = SHADOW_SPAN; sc.top = SHADOW_SPAN; sc.bottom = -SHADOW_SPAN;
+sc.updateProjectionMatrix();
+sun.shadow.bias = -0.00015;
+sun.shadow.normalBias = 0.04;
+scene.add(sun, sun.target);
+// Ambient is set by measurement, not taste: the owner's reference has its darkest 5 percent at
+// (38,32,24) and a median of (129,126,114). At hemisphere 2.5 this frame measured darkest 5
+// percent (80,78,66) and median (187,170,145) - flat and two stops bright in the shadows.
+const hemi = new THREE.HemisphereLight(0xc2cfda, 0x7d6c52, num('hemi_i', 1.45));
+scene.add(hemi);
+
+// --- sky: gradient + sun glow + a scattered cloud layer ---------------------
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: {
+    uSun: { value: SUNDIR },
+    uSunCol: { value: new THREE.Vector3(1.00, 0.90, 0.74) },
+    uHor: { value: new THREE.Vector3(0.88, 0.82, 0.71) },
+    uZen: { value: new THREE.Vector3(0.34, 0.50, 0.66) },
+  },
+  vertexShader: `
+    varying vec3 vDir;
+    void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `
+    varying vec3 vDir;
+    uniform vec3 uSun, uSunCol, uHor, uZen;
+    float h21(vec2 p){ p = fract(p*0.3183099 + vec2(0.1,0.2)); p *= 17.0; return fract(p.x*p.y*(p.x+p.y)); }
+    float vn(vec2 p){
+      vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+      return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
+    }
+    void main(){
+      vec3 d = normalize(vDir);
+      float el = clamp(d.z, 0.0, 1.0);
+      float t = pow(clamp(el/0.55, 0.0, 1.0), 0.65);
+      vec3 col = mix(uHor, uZen, t);
+      float cosang = dot(d, uSun);
+      // a low sun sits in a warm, diffuse glow; a hard white disc at 13 degrees reads as a
+      // headlight, so the disc is dimmer and the bloom around it is wider
+      col += uSunCol * (exp((cosang-1.0)*9.0)*0.30 + exp((cosang-1.0)*900.0)*0.42);
+      col += vec3(0.10) * exp(-el*9.0);
+      // haze band: the sky softens into the sea instead of cutting into it
+      col = mix(uHor * 1.04, col, smoothstep(0.0, 0.085, el));
+      // cloud layer on a plane at unit height
+      if (d.z > 0.035) {
+        vec2 pp = d.xy / max(d.z, 1e-3);
+        float n1 = vn(pp*0.42 + vec2(11.0, 7.0));
+        float n2 = vn(pp*1.10 + vec2(3.0, 5.0));
+        float n3 = vn(pp*2.60 + vec2(23.0, 31.0));
+        float n4 = vn(pp*6.50 + vec2(7.0, 19.0));
+        float nn = n1*0.48 + n2*0.28 + n3*0.16 + n4*0.08;
+        // cumulus: a hard shoulder, not a wash
+        float dens = smoothstep(0.50, 0.62, nn);
+        // lit rim where the cloud is thin and faces the sun
+        float rim = smoothstep(0.50, 0.545, nn) * (1.0 - smoothstep(0.56, 0.66, nn));
+        dens *= clamp((d.z-0.04)/0.16, 0.0, 1.0) * 0.72;
+        // lit edge on the sun side: brighten where the cloud is between us and the sun
+        float lit = pow(clamp(cosang*0.5+0.5, 0.0, 1.0), 2.2);
+        vec3 cc = mix(vec3(0.60,0.64,0.72), vec3(1.05,1.01,0.95), 0.25 + 0.75*lit);
+        cc = mix(cc, vec3(1.10,1.06,0.98), clamp(rim*1.8, 0.0, 1.0));
+        col = mix(col, cc, dens);
+      }
+      gl_FragColor = vec4(col, 1.0);
+    }`
+});
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(4200, 32, 20), skyMat);
+scene.add(skyDome);
+
+// --- window bands: a darker band per storey, applied to the facade materials only ---
+const FACADE_COLS = [[0.2952,0.1777,0.0893],[0.2676,0.1205,0.0869],[0.5218,0.4757,0.3827],
+                     [0.1765,0.1704,0.1344],[0.4134,0.3751,0.3263],
+                     [0.225,0.25,0.275]];   // downtown cool family, banded too
+const STOREY = 3.6;
+function isFacade(c){
+  for (const f of FACADE_COLS) {
+    if (Math.abs(c.r-f[0])<0.03 && Math.abs(c.g-f[1])<0.03 && Math.abs(c.b-f[2])<0.03) return true;
+  }
+  return false;
+}
+function bandify(mat){
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWb;\nvarying vec3 vWn;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWb = (modelMatrix * vec4(transformed,1.0)).xyz;\nvWn = normalize(mat3(modelMatrix) * normal);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWb;\nvarying vec3 vWn;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          // walls only: a roof seen from the air must not carry window bands
+          float wall = 1.0 - smoothstep(0.45, 0.75, abs(vWn.z));
+          float f = fract(vWb.z / ${STOREY.toFixed(2)});
+          float win = smoothstep(0.30, 0.34, f) * (1.0 - smoothstep(0.72, 0.76, f));
+          win *= wall * step(3.2, vWb.z);
+          diffuseColor.rgb *= mix(1.0, 0.68, win);
+        }`);
+  };
+  mat.needsUpdate = true;
+}
+
+// --- pavement: slab joints, wear, and a darker band at the sea wall ------------
+// The esplanade is 14.5 m of flat tan filling the bottom third of the promenade frame. It had
+// none of the treatment the sand and the asphalt got. Joints are world-space metres with a
+// fwidth-based width, so they anti-alias themselves out at distance instead of moiring, and the
+// wear octaves fade by distance the same way the sand's do. The band at COAST_X + 45.0 is the
+// sea wall edge: a change of material where the esplanade meets the boardwalk.
+function pavify(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWp = (modelMatrix * vec4(transformed,1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWp;
+        float h21p(vec2 p){ p = fract(p*0.3183099 + vec2(0.1,0.2)); p *= 17.0; return fract(p.x*p.y*(p.x+p.y)); }
+        float vnp(vec2 p){
+          vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+          return mix(mix(h21p(i), h21p(i+vec2(1,0)), u.x), mix(h21p(i+vec2(0,1)), h21p(i+vec2(1,1)), u.x), u.y);
+        }`)
+      .replace('#include <dithering_fragment>', `
+        {
+          float dist = distance(vWp, cameraPosition);
+          float nearf = 1.0 - smoothstep(8.0, 26.0, dist);
+          float midf  = 1.0 - smoothstep(26.0, 70.0, dist);
+          // 0.60 x 0.30 m setts in running bond. At 1.20 x 0.60 the paving read as floor tiles
+          // rather than as paving, and the eye stopped on the floor instead of running to the
+          // buildings and the sea.
+          float row = floor(vWp.y / 0.30);
+          float xs = vWp.x + mod(row, 2.0) * 0.30;
+          float fx = fract(xs / 0.60), fy = fract(vWp.y / 0.30);
+          float dx = min(fx, 1.0 - fx) * 0.60;
+          float dy = min(fy, 1.0 - fy) * 0.30;
+          float wx = fwidth(xs), wy = fwidth(vWp.y);
+          float jx = 1.0 - smoothstep(0.005, 0.005 + wx * 1.5, dx);
+          float jy = 1.0 - smoothstep(0.005, 0.005 + wy * 1.5, dy);
+          float joint = max(jx, jy);
+          // wear: 2.4 m and 0.45 m octaves, never at full strength, fading with distance
+          float wear = (vnp(vWp.xy * 0.42) - 0.5) * 0.08 * midf
+                     + (vnp(vWp.xy * 2.20) - 0.5) * 0.04 * nearf;
+          // a wider, softer stain band at ~7 m so the surface is not one value across 14.5 m
+          float stain = (vnp(vWp.xy * 0.085) - 0.5) * 0.06;
+          // A joint is a shadow, not a line: 16 percent darker, not 34. At 34 the pavement was
+          // the highest-contrast object in the frame and pulled the eye into the floor.
+          gl_FragColor.rgb *= clamp((1.0 + wear + stain) * (1.0 - 0.16 * joint), 0.55, 1.35);
+        }
+        #include <dithering_fragment>`);
+  };
+  mat.needsUpdate = true;
+  return mat;
+}
+
+// --- procedural sand tone: grain + wet/dry gradient from surface position ---
+function sandify(mat, base) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWp = (modelMatrix * vec4(transformed,1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWp;
+    float h21(vec2 p){ p = fract(p*0.3183099 + vec2(0.1,0.2)); p *= 17.0; return fract(p.x*p.y*(p.x+p.y)); }
+    float vn(vec2 p){
+      vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+      return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
+    }`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        {
+          // Wind ripples. A colour pattern cannot do this; the surface has to shade like a
+          // rippled bed. Gradients of two sine fields in world metres, rotated against each
+          // other, perturbed into view space.
+          // Small, and only near the camera: at 0.62 m wavelength a full-strength perturbation
+          // turns the beach into a ploughed field and aliases into moire past ~40 m.
+          // Ripples live only in the near foreground. Past ~30 m at a beach camera's height the
+          // 0.38 m field is under-sampled and stops reading as sand: it rules the beach with
+          // parallel stripes. Keep them close, and drop them as the view goes grazing.
+          float fade = 1.0 - smoothstep(10.0, 30.0, distance(vWp, cameraPosition));
+          // At a shallow view angle a 0.38 m ripple field is under-sampled and stops reading
+          // as sand: it rules the beach with parallel stripes like a lathe. Drop it as the
+          // view goes grazing, before it becomes corrugation.
+          vec3 vdir = normalize(cameraPosition - vWp);
+          fade *= smoothstep(0.10, 0.45, abs(vdir.z));
+          // and warp the phase, so the crests wander and branch instead of running dead straight
+          float wq = 0.55*sin(vWp.x*0.19 + vWp.y*0.11) + 0.28*sin(vWp.x*0.071 - vWp.y*0.233 + 2.1);
+          float k1 = 6.2832/0.38;
+          float r1 = cos(k1*(vWp.x*0.92 + vWp.y*0.39) + wq*2.6);
+          float k2 = 6.2832/0.93;
+          float r2 = cos(k2*(vWp.x*0.55 - vWp.y*0.83) + 1.1 + wq*1.3);
+          float amp = 0.0012;
+          vec3 rip = vec3(-amp*k1*0.92*r1 - amp*0.5*k2*0.55*r2,
+                          -amp*k1*0.39*r1 + amp*0.5*k2*0.83*r2, 0.0);
+          // The beach is built as 10 m rows. Flat shading gives every row its own facet, so at a
+          // grazing angle the sand reads as a venetian blind. Replace the facet normal with the
+          // authored section slope: smooth by construction, and it does not depend on the mesh
+          // carrying vertex normals (it does not - smooth shading alone renders it black).
+          float bedm = 1.0 - smoothstep(-30.0, 0.0, vWp.x - (${COAST_X.toFixed(1)}));
+          vec3 wn = normalize(mix(vec3(0.00425, 0.0, 1.0), vec3(-0.0369, 0.0, 1.0), bedm));
+          normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz + (viewMatrix * vec4(rip, 0.0)).xyz * fade);
+        }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        {
+          float d2 = clamp((vWp.x - (${COAST_X.toFixed(1)})) / 7.0, 0.0, 1.0);
+          // Wet sand was roughness 0.55, which put the sun's reflection lobe across a third of the
+          // frame as a structureless bright smear - the same defect class as road glare. Wet sand
+          // is water over grains, not a mirror: 0.90 keeps the sheen and kills the smear.
+          roughnessFactor = mix(0.90, roughnessFactor, smoothstep(0.80, 1.0, d2));
+        }`)
+      .replace('#include <dithering_fragment>', `
+        {
+          // triplanar-free but distance independent: every octave is world-space metres, so a
+          // metre of sand is the same metre at 2 m and at 200 m. The dune octave at 22 m gives
+          // the surface shape at scale instead of only noise on a plane.
+          // The fine octaves are 0.6 m, 0.15 m and 5 cm features. At a beach camera's height the
+          // surface is seen at a few degrees, and unfiltered value noise at those frequencies
+          // aliases into wide parallel stripes - the corrugation that reads as a ploughed field
+          // even when the surface normal is smooth. Fade them with distance, keep the dunes.
+          float nearf = 1.0 - smoothstep(6.0, 20.0, distance(vWp, cameraPosition));
+          float midf  = 1.0 - smoothstep(20.0, 55.0, distance(vWp, cameraPosition));
+          float dune = vn(vWp.xy*0.045) - 0.5;
+          float g = dune*0.16
+                  + (vn(vWp.xy*0.34) - 0.5)*0.10*midf
+                  + (vn(vWp.xy*1.60) - 0.5)*0.06*nearf
+                  + (vn(vWp.xy*6.50) - 0.5)*0.030*nearf;
+          // 5 cm value noise dropped: at this camera height its lattice rows are the stripes.
+          // Nothing at that scale survives the view angle, so it was only adding moire.
+          float d = clamp((vWp.x - (${COAST_X.toFixed(1)})) / 7.0, 0.0, 1.0);
+          // crisper wet edge: dry sand starts within a metre of the 7 m line
+          float w = smoothstep(0.86, 1.0, d);
+          float wet = mix(0.78, 1.0, w);
+          float dry = 1.0 + 0.07*clamp(((vWp.x - (${COAST_X.toFixed(1)})) - 4.0)/12.0, 0.0, 1.0);
+          gl_FragColor.rgb *= clamp((1.0 + g)*wet*dry, 0.30, 2.0);
+        }
+        #include <dithering_fragment>`);
+  };
+  mat.needsUpdate = true;
+  return mat;
+}
+
+// --- water: absorption over the bed, four wave trains, foam, haze ----------
+const waterMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+  blending: THREE.CustomBlending,
+  blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  uniforms: {
+    uSun: { value: SUNDIR },
+    uSunCol: { value: new THREE.Vector3(1.00, 0.90, 0.74) },
+    uHor: { value: new THREE.Vector3(0.88, 0.82, 0.71) },
+    uZen: { value: new THREE.Vector3(0.34, 0.50, 0.66) },
+    uDeep: { value: new THREE.Vector3(0.075, 0.190, 0.235) },
+    uFog: { value: new THREE.Vector3(0.82, 0.77, 0.68) },
+    uFogNear: { value: 500.0 }, uFogFar: { value: 1700.0 },
+  },
+  vertexShader: `
+    varying vec3 vWp;
+    void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vWp = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+  fragmentShader: `
+    varying vec3 vWp;
+    uniform vec3 uSun, uSunCol, uHor, uZen, uDeep, uFog;
+    uniform float uFogNear, uFogFar;
+    // value noise, local to this shader: the crest patch mask needs it, and a function
+    // defined in another material's shader is not in scope here (that is what broke the
+    // whole water program and drew sand where the sea should be).
+    float h21(vec2 p){ p = fract(p*0.3183099 + vec2(0.1,0.2)); p *= 17.0; return fract(p.x*p.y*(p.x+p.y)); }
+    float vn(vec2 p){
+      vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+      return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
+    }
+    void main(){
+      vec3 wp = vWp;
+      vec3 V = normalize(cameraPosition - wp);
+      // four wave trains, incommensurate: a single offshore wave ribs the surface
+      vec3 n = vec3(0.0, 0.0, 1.0);
+      vec2 w = wp.xy;
+      n.x -= 0.030*6.2832/9.0*0.94*sin(6.2832/9.0*(0.94*w.x+0.34*w.y));
+      n.y -= 0.030*6.2832/9.0*0.34*sin(6.2832/9.0*(0.94*w.x+0.34*w.y));
+      n.x -= 0.018*6.2832/5.2*(-0.42)*sin(6.2832/5.2*(-0.42*w.x+0.91*w.y)+1.7);
+      n.y -= 0.018*6.2832/5.2*0.91*sin(6.2832/5.2*(-0.42*w.x+0.91*w.y)+1.7);
+      n.x -= 0.011*6.2832/3.1*0.62*sin(6.2832/3.1*(0.62*w.x-0.78*w.y)+4.1);
+      n.y -= 0.011*6.2832/3.1*(-0.78)*sin(6.2832/3.1*(0.62*w.x-0.78*w.y)+4.1);
+      n.x -= 0.006*6.2832/1.7*0.15*sin(6.2832/1.7*(0.15*w.x+0.99*w.y)+2.3);
+      n.y -= 0.006*6.2832/1.7*0.99*sin(6.2832/1.7*(0.15*w.x+0.99*w.y)+2.3);
+      n = normalize(n);
+      // wave height (for crests) and the water column from the authored bed profile
+      float hgt = 0.030*cos(6.2832/9.0*(0.94*w.x+0.34*w.y))
+                + 0.018*cos(6.2832/5.2*(-0.42*w.x+0.91*w.y)+1.7)
+                + 0.011*cos(6.2832/3.1*(0.62*w.x-0.78*w.y)+4.1);
+      float bed = clamp((${'('+COAST_X.toFixed(1)+')'} - wp.x)/80.0, 0.0, 1.0) * -3.0;
+      float col_m = max(0.02, ${WATER_Z.toFixed(3)} - bed);
+      float T = exp(-0.55 * col_m);
+      float a = 1.0 - T;
+      // The waterline is the sand mesh's edge, which is a dead straight line along the shore. A
+      // real one wanders and breaks. Shift the effective shore along y with two slow waves and
+      // fade the surface in across the wander, so the cut moves and the foam follows it.
+      float wob = 1.25*sin(w.y*0.043 + 0.7) + 0.55*sin(w.y*0.117 + 2.1) + 0.25*sin(w.y*0.29 + 4.0);
+      float inland = ((${'('+COAST_X.toFixed(1)+')'}) + wob) - wp.x;
+      a *= smoothstep(-0.5, 1.7, inland);
+      vec3 rgb = uDeep * a;
+      // Fresnel against the sky
+      float cosv = clamp(dot(V, n), 0.0, 1.0);
+      float F = (0.02 + 0.98*pow(1.0-cosv, 5.0)) * 0.42;
+      vec3 R = reflect(-V, n);
+      float el = clamp(R.z, 0.0, 1.0);
+      vec3 sky = mix(uHor, uZen, pow(clamp(el/0.55,0.0,1.0), 0.65));
+      float cosang = dot(R, uSun);
+      sky += uSunCol * (exp((cosang-1.0)*16.0)*0.20);
+      rgb += sky * F * a;
+      // sun specular on the wave normal
+      vec3 H = normalize(uSun + V);
+      float spec = pow(max(dot(n, H), 0.0), 90.0) * 0.55;
+      rgb += uSunCol * spec;
+      // shallow water reads turquoise: tint peaks where the column is thin, and light the crests
+      vec3 shallow = vec3(0.055, 0.330, 0.360);
+      rgb += shallow * (a * (1.0 - a)) * 3.4 * exp(-col_m/1.1);
+      rgb += vec3(0.42, 0.62, 0.66) * clamp(hgt * 14.0, 0.0, 1.0) * 0.10 * a;
+      // breaking crests: where the surface is high and steep, break it white, in patches so
+      // it does not read as a uniform sparkle
+      float brk = smoothstep(0.55, 0.95, hgt*26.0) * (0.40 + 0.60*vn(w*0.35 + 17.0));
+      rgb += vec3(0.90, 0.94, 0.96) * brk * 0.45 * a;
+      // foam: broken white edge along the shore
+      float sw = sin(w.y*0.55 + w.x*0.22)*0.5 + sin(w.y*1.7 - w.x*0.61)*0.3;
+      sw += (fract(sin(dot(vec2(w.x*2.6, w.y*2.6), vec2(12.9898,78.233)))*43758.5453) - 0.5)*0.9;
+      float foam = exp(-col_m/0.35)*(0.55 + 0.75*sw) + 0.26*exp(-col_m/1.4)*(0.45+0.55*sw);
+      foam *= smoothstep(-0.3, 1.3, inland);   // the foam edge follows the same wander
+      rgb += vec3(0.88,0.90,0.92) * clamp(foam, 0.0, 1.0);
+      // aerial perspective over water: the sea lightens toward the horizon
+      float dist = length(cameraPosition - wp);
+      float fz = clamp((dist - 140.0)/620.0, 0.0, 1.0) * 0.90;
+      rgb = mix(rgb, uFog, fz);
+      a = mix(a, 1.0, fz);
+      gl_FragColor = vec4(rgb, a);
+    }`
+});
+
+// --- load the blockout -----------------------------------------------------
+const loader = new GLTFLoader();
+loader.load('../work/full_blockout.glb', (gltf) => {
+  const root = gltf.scene;
+  let prims = 0, tris = 0, sandMats = 0, waterMats = 0, facadeMats = 0, asphaltMats = 0;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const geos = o.geometry.groups && o.geometry.groups.length && Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+      prims++;
+      const c = m.color ? m.color.clone() : new THREE.Color(0.5, 0.5, 0.5);
+      // glTF base colours are linear; three's Color from the loader is already linear
+      const isWater = Math.abs(c.r - 0.12) < 0.02 && Math.abs(c.g - 0.29) < 0.02;
+      const isSand = Math.abs(c.r - 0.694) < 0.02 && Math.abs(c.g - 0.554) < 0.02;
+      let mat;
+      if (isWater) { mat = waterMat; waterMats++; }
+      else if (isSand) {
+        mat = sandify(new THREE.MeshStandardMaterial({ color: c, roughness: 0.97, metalness: 0.0, flatShading: true }), c);
+        sandMats++;
+      } else {
+        const isAsphalt = Math.abs(c.r - 0.175) < 0.03 && Math.abs(c.g - 0.172) < 0.03
+                          && Math.abs(c.b - 0.168) < 0.03;
+        const isPave = Math.abs(c.r - 0.331) < 0.02 && Math.abs(c.g - 0.254) < 0.02
+                       && Math.abs(c.b - 0.133) < 0.02;
+        mat = new THREE.MeshStandardMaterial({ color: c, roughness: isAsphalt ? 0.97 : 0.94,
+                                               metalness: 0.0, flatShading: true });
+        if (isAsphalt) { mat.envMapIntensity = 0.0; asphaltMats++; }
+        if (isPave) {
+          // Muted and slightly grey: the glb colour G2 (0.331, 0.254, 0.133) is a yellow-tan that
+          // competes with the sand behind it. Pull it 65 percent toward its own luminance at the
+          // same value, so the paving is a neutral ground plane the buildings sit on.
+          const L = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+          const t = 0.85;
+          mat.color.setRGB(c.r * (1 - t) + L * t, c.g * (1 - t) + L * t, c.b * (1 - t) + L * t);
+          pavify(mat); mat.roughness = 0.93; mat.envMapIntensity = 0.25;
+        }
+        if (isFacade(c)) { bandify(mat); facadeMats++; }
+      }
+      const mesh = new THREE.Mesh(o.geometry, mat);
+      if (o.geometry.index) tris += o.geometry.index.count / 3;
+      mesh.castShadow = !isWater; mesh.receiveShadow = !isWater;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+    }
+  });
+  console.log('LOADED prims=' + prims + ' sand=' + sandMats + ' water=' + waterMats);
+
+  // open sea: the authored water plane ends at the tile edge, which is only ~870 m from the
+  // shore and reads as a hard horizon line. This plane carries the same shader out to 7 km.
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), waterMat);
+  sea.position.set(COAST_X - 7000, 0, WATER_Z + 0.02);
+  sea.frustumCulled = false;
+  scene.add(sea);
+
+  // --- shopfronts along the promenade frontage --------------------------------
+  // The frontage is authored by work/fullmap.py as BUILDINGS: four to eight bays share one
+  // height, one cornice line and one frontage plane, and the run steps between them. The engine
+  // reads work/frontage.json and places a bay asset per 4 m pitch inside each building, at that
+  // building's setback, with the window rows clamped to that building's own height.
+  if (num('shop', 1) > 0.5) {
+    const SY = num('shop_y', -160.0), RANGE = num('shop_range', 80.0);
+    const PITCH = 4.0, PROUD = 0.45;
+    window.__ASSETPENDING__ = true;
+    Promise.all([
+      new Promise((res, rej) => loader.load('../assets/bay_A.glb', res, undefined, rej)),
+      fetch('../work/frontage.json').then(r => r.json())
+    ]).then(([g, FR]) => {
+      const bb = new THREE.Box3().setFromObject(g.scene);
+      const cc = bb.getCenter(new THREE.Vector3());
+      g.scene.position.set(-cc.x, -bb.min.y, -cc.z);
+      g.scene.traverse((o) => {
+        if (!o.isMesh) return;
+        for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+          if (!m || !m.name) continue;
+          if (/sf_(back|counter|goods|floor|interior|dark)/.test(m.name)) {
+            m.color.multiplyScalar(0.26); m.roughness = 0.92; m.metalness = 0.0;
+          }
+          if (m.name === 'mr_reveal') { m.color.setRGB(0.300, 0.283, 0.258); }
+          if (m.name === 'mr_stone_pale') { m.color.setRGB(0.390, 0.365, 0.330); }
+          if (m.name === 'mr_frame') { m.color.setRGB(0.380, 0.365, 0.335); }
+          // mr_tile is the pale fascia band above the glazing and it is the single element that
+          // makes the shopfront ribbon read pale at 40 m. Kept textured, taken down in value.
+          if (m.name === 'mr_tile') { m.color.multiplyScalar(0.58); m.roughness = 0.90; }
+          if (m.name === 'mr_glass_sky') { m.color.multiplyScalar(0.12); m.roughness = 0.55; m.envMapIntensity = 0.10; }
+        }
+      });
+      const SIGN_PAL = [
+        [0.360, 0.330, 0.275], [0.350, 0.140, 0.120], [0.290, 0.310, 0.210],
+        [0.210, 0.250, 0.310], [0.410, 0.360, 0.265], [0.250, 0.210, 0.195]
+      ];
+      const wins = [], bays_list = [];
+      let bays = 0, builds = 0;
+      for (const b of FR.buildings) {
+        if (b.y1 <= SY - RANGE || b.y0 >= SY + RANGE) continue;
+        builds++;
+        const faceX = FR.front_x + b.setback - PROUD;
+        const nb = Math.max(1, Math.floor((b.y1 - b.y0 - 0.6) / PITCH));
+        const y00 = b.y0 + (b.y1 - b.y0 - nb * PITCH) / 2 + PITCH / 2;
+        for (let i = 0; i < nb; i++) {
+          const yy = y00 + i * PITCH;
+          if (yy < SY - RANGE || yy > SY + RANGE) continue;
+          const outer = new THREE.Object3D();
+          outer.rotation.z = -Math.PI / 2;
+          const inner = g.scene.clone(true);
+          // Sign band: the glb's sign texture is a red/yellow/blue stripe that repeats on every
+          // bay and reads as a barber pole down the street. Replace it with a flat painted board
+          // tinted from a muted palette, so each shop is one colour and the run stops repeating.
+          // The clone shares its materials with the source, so tinting the material in place
+          // tints every bay with whichever bay was written last - a per-bay palette that renders
+          // as one colour. Clone the sign material for each bay before tinting it.
+          inner.traverse((o) => {
+            if (!o.isMesh) return;
+            if (Array.isArray(o.material)) {
+              o.material = o.material.map((m) => {
+                if (!m || m.name !== 'mr_sign_1') return m;
+                const mm = m.clone();
+                const p = SIGN_PAL[(bays + i) % SIGN_PAL.length];
+                mm.map = null;
+                mm.color.setRGB(p[0], p[1], p[2]);
+                mm.roughness = 0.88;
+                mm.needsUpdate = true;
+                return mm;
+              });
+            } else if (o.material && o.material.name === 'mr_sign_1') {
+              const mm = o.material.clone();
+              const p = SIGN_PAL[(bays + i) % SIGN_PAL.length];
+              mm.map = null;
+              mm.color.setRGB(p[0], p[1], p[2]);
+              mm.roughness = 0.88;
+              mm.needsUpdate = true;
+              o.material = mm;
+            }
+          });
+          inner.rotation.x = Math.PI / 2;
+          outer.add(inner);
+          outer.position.set(faceX, yy, 0.0);
+          scene.add(outer);
+          bays_list.push([faceX, yy, builds - 1]);
+          bays++;
+          for (let st = 1; st < b.floors; st++) {
+            const zz = 4.20 + (st - 1) * 3.60 + 0.90;
+            if (zz + 0.70 > b.floors * FR.floor_f - 0.25) break;
+            wins.push([faceX, yy, zz]);
+          }
+        }
+      }
+      // Awnings: a sloped canvas over each bay, one colour per building so a block reads as
+      // one shop and its neighbour differs, with a valance hanging from the outer edge. Without
+      // the valance the canvas read as a grey plate floating in front of the frontage with a
+      // gap to the sign band above; the canvas now meets the sign line and the flap gives the
+      // edge something to end on. Six colours, so a 110 m run of 53 bays does not repeat in
+      // under three buildings.
+      // OUT OF THE MAP (12 Dec 04:29, Main's call offered and taken): the canvas read as pale
+      // grey plates floating in front of the frontage with a gap to the sign band, at street
+      // level and at distance. A missing awning reads as work in progress; a wrong one reads as
+      // a mistake. The geometry stays behind awn=1 so it can be brought back once the canvas has
+      // a proper section (a curve or a real valance that meets the wall) instead of a thin box.
+      const AWN_ON = num('awn', 0) > 0.5;
+      const AWN_PAL = [
+        [0.620, 0.580, 0.500], [0.550, 0.280, 0.240], [0.340, 0.420, 0.440],
+        [0.500, 0.470, 0.300], [0.430, 0.330, 0.380], [0.360, 0.400, 0.330]
+      ];
+      const awnGeo = new THREE.BoxGeometry(1.50, 3.00, 0.12);
+      const valGeo = new THREE.BoxGeometry(0.06, 3.00, 0.22);
+      const awnMats = AWN_PAL.map(c => new THREE.MeshStandardMaterial({
+        color: new THREE.Color(c[0], c[1], c[2]), roughness: 0.95 }));
+      const awnList = AWN_PAL.map(() => []);
+      bays_list.forEach(([fx, yy, bi]) => { awnList[bi % AWN_PAL.length].push([fx, yy]); });
+      awnMats.forEach((mat, ci) => {
+        const arr = awnList[ci];
+        if (!arr.length || !AWN_ON) return;
+        const im = new THREE.InstancedMesh(awnGeo, mat, arr.length);
+        const iv = new THREE.InstancedMesh(valGeo, mat, arr.length);
+        const M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4();
+        const q = new THREE.Quaternion(), e = new THREE.Euler();
+        const one = new THREE.Vector3(1, 1, 1);
+        e.set(0, 0, 0.32);
+        q.setFromEuler(e);
+        arr.forEach(([fx, yy], k) => {
+          M2.compose(new THREE.Vector3(fx - 0.70, yy, 2.76), q, one);
+          im.setMatrixAt(k, M2);
+          M3.compose(new THREE.Vector3(fx - 1.42, yy, 2.40), q, one);
+          iv.setMatrixAt(k, M3);
+        });
+        im.instanceMatrix.needsUpdate = true;
+        iv.instanceMatrix.needsUpdate = true;
+        scene.add(im); scene.add(iv);
+      });
+      const paneGeo  = new THREE.BoxGeometry(0.14, 0.92, 1.40);
+      const frameGeo = new THREE.BoxGeometry(0.12, 1.14, 1.62);
+      const paneMat  = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.185, 0.225, 0.270), roughness: 0.16, metalness: 0.0 });
+      const frameMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.640, 0.620, 0.575), roughness: 0.93, metalness: 0.0 });
+      const iP = new THREE.InstancedMesh(paneGeo, paneMat, Math.max(1, wins.length));
+      const iF = new THREE.InstancedMesh(frameGeo, frameMat, Math.max(1, wins.length));
+      const MX = new THREE.Matrix4();
+      wins.forEach(([fx, yy, zz], k) => {
+        MX.makeTranslation(fx + 0.03, yy, zz); iF.setMatrixAt(k, MX);
+        MX.makeTranslation(fx - 0.04, yy, zz); iP.setMatrixAt(k, MX);
+      });
+      iP.count = wins.length; iF.count = wins.length;
+      iP.instanceMatrix.needsUpdate = true; iF.instanceMatrix.needsUpdate = true;
+      scene.add(iF); scene.add(iP);
+      console.log('FRONTAGE buildings=' + builds + ' bays=' + bays + ' windows=' + wins.length);
+      window.__ASSETPENDING__ = false;
+    }).catch((e) => { console.log('SHOPFAIL ' + (e && e.message)); window.__ASSETPENDING__ = false; });
+  }
+
+  let frames = 0;
+  function tick() {
+    renderer.render(scene, camera);
+    frames++;
+    // do not declare the frame ready until any async asset has landed: the shopfronts are a
+    // separate GLB, and a capture that fires first shows the bare generated wall.
+    if (frames >= 4 && !window.__READY__ && !window.__ASSETPENDING__) {
+      const info = renderer.info.render;
+      console.log('READY calls=' + info.calls + ' tris=' + info.triangles + ' frames=' + frames);
+      document.title = 'READY calls=' + info.calls + ' tris=' + info.triangles;
+      window.__READY__ = true;
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+}, undefined, (e) => { console.log('LOAD ERROR ' + (e && e.stack ? e.stack : e)); document.title = 'LOAD ERROR'; });
+</script>
+</body>
+</html>
