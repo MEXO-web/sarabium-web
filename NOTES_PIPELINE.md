@@ -468,3 +468,27 @@ Rule: a quantity that two files need is owned by one file. The other reads it, o
 or asserts it on load. If it must be duplicated, the duplicate carries the value and the name
 of the file it copies, and the engine prints both on load so a mismatch is visible in the
 console line rather than in a frame. Check the console line before believing a frame.
+
+## Night, if it is ever built (12 Dec, from the reference study)
+
+Three rules, taken from the measured frames in `docs/REFERENCE_NIGHT.md`. They are standing:
+any night work starts from these.
+
+1. **Night is not a darkening pass.** In shipped GTA V frames the median luminance drops from
+   112 to 28-42 (3.1 to 4.5 stops in linear light) while the 2nd percentile barely moves, 13 to
+   16 by day against 4 to 15 at night. A uniform dim applied to the day frame moves the floor
+   and the middle together, which is the failure mode: it produces a dark daytime frame, not a
+   night. The floor is held up by sky, ambient and city light, and the sun/moon term has to stay
+   small while those rise.
+2. **The chroma shift is the work, not the exposure.** Night sky against day sky: red 5.53 stops
+   down, green 3.71, blue 1.81. The night sky ratio is 0.41 : 0.65 : 1.00 against the day's
+   1.33 : 1.18 : 1.00. A grey-blue desaturate cannot reach that ratio; the red channel has to go.
+3. **Emissive windows and shopfronts decide whether the town looks alive.** Of the 7 to 9 working
+   days estimated for a full night, 3.5 are the night atlas or emissive mask on the buildings,
+   and nothing else in the list changes the read of a frame as much. Street lamps and their
+   ground pools are 1.5 days by comparison.
+
+The moon, when it is built: about 4 degrees across at a default camera (measured 59 px of a
+720 px frame, and 102 px in a zoomed one), drawn with phases, disc peak (169, 178, 204), and a
+light colour near 0.3 : 0.5 : 1 at roughly 0.2 percent of noon intensity. The disc is near white
+and the light it casts is blue; they are two different numbers in the shipped game.
