@@ -887,26 +887,80 @@ print("downtown cluster: %d towers, tallest %.0f m" % (_towers, (18 + 8) * FLOOR
 # The boulevard frame is road, frontage, promenade, beach, sea. Without anything standing on
 # the promenade the middle of that frame is empty and the light has nothing to fall across.
 PALM_C = (0.075, 0.150, 0.055)   # lit frond green
+PALM_D = (0.048, 0.098, 0.038)   # a frond in its own shade, so the crown has depth
 TRUNK_C = (0.330, 0.275, 0.205)  # pale trunk, not a dark stick
-COLS.extend([PALM_C, TRUNK_C])
+TRUNK_D = (0.268, 0.218, 0.158)  # the ring band between trunk sections
+COLS.extend([PALM_C, PALM_D, TRUNK_C, TRUNK_D])
 _prng = random.Random(771)
 _palms = 0
+
+
+def palm(px, py, h, lean, curve):
+    """One palm: a trunk that leans, curves and tapers with ring bands, and a crown of arched
+    fronds that droop at the tips and overlap each other.
+
+    The first version was a straight constant-diameter cylinder with eight flat blades
+    radiating from one point in a single plane. Main looked at it at 1.8x on 12 Dec and read
+    it as a fan or a propeller, and it was the worst thing in every promenade frame because
+    the palms stand against the sky along the whole frontage. What a real palm has that a fan
+    does not: a silhouette that differs from its neighbour, a trunk that curves, and fronds of
+    several lengths leaving the trunk upward, arching over and drooping, so the crown is wider
+    than it is tall.
+    """
+    R0, R1 = 0.30, 0.155
+    nseg = 9
+    a0 = _prng.uniform(0.0, 6.283)
+    lx, ly = _math.cos(a0) * lean, _math.sin(a0) * lean
+    cx_, cy_ = _math.cos(a0 + 1.5708) * curve, _math.sin(a0 + 1.5708) * curve
+    pts = []
+    for i in range(nseg + 1):
+        t = i / nseg
+        r = R0 + (R1 - R0) * t
+        ox = lx * (t ** 1.7) + cx_ * _math.sin(3.1416 * t)
+        oy = ly * (t ** 1.7) + cy_ * _math.sin(3.1416 * t)
+        pts.append((px + ox, py + oy, KERB + h * t, r))
+    for i in range(nseg):
+        x0, y0, z0, r0 = pts[i]
+        x1, y1, z1, r1 = pts[i + 1]
+        col = TRUNK_C if (i % 2 == 0) else TRUNK_D
+        quad((x0 - r0, y0 - r0, z0), (x1 - r1, y1 - r1, z1), (x1 + r1, y1 - r1, z1), (x0 + r0, y0 - r0, z0), col)
+        quad((x0 + r0, y0 - r0, z0), (x1 + r1, y1 - r1, z1), (x1 + r1, y1 + r1, z1), (x0 + r0, y0 + r0, z0), col)
+        quad((x0 + r0, y0 + r0, z0), (x1 + r1, y1 + r1, z1), (x1 - r1, y1 + r1, z1), (x0 - r0, y0 + r0, z0), col)
+        quad((x0 - r0, y0 + r0, z0), (x1 - r1, y1 + r1, z1), (x1 - r1, y1 - r1, z1), (x0 - r0, y0 - r0, z0), col)
+    tx, ty, tz, _ = pts[-1]
+    nf = 11
+    for k in range(nf):
+        a = k * 6.2832 / nf + _prng.uniform(-0.30, 0.30)
+        L = _prng.uniform(2.9, 4.8)
+        e0 = _math.radians(_prng.uniform(44.0, 70.0))
+        drop = _math.radians(_prng.uniform(95.0, 145.0))
+        n = 4
+        spine = []
+        x, y, z = tx, ty, tz
+        for j in range(n + 1):
+            t = j / n
+            ang = e0 - drop * (t ** 1.35)
+            step = L / n
+            x += _math.cos(a) * _math.cos(ang) * step
+            y += _math.sin(a) * _math.cos(ang) * step
+            z += _math.sin(ang) * step
+            spine.append((x, y, z, 0.27 * (1.0 - 0.70 * t), ang))
+        for j in range(n):
+            x0, y0, z0, w0, g0 = spine[j]
+            x1, y1, z1, w1, g1 = spine[j + 1]
+            nx, ny = -_math.sin(a), _math.cos(a)
+            d0 = -0.05 * min(1.0, _math.sin(g0))
+            d1 = -0.05 * min(1.0, _math.sin(g1))
+            c = PALM_C if (j % 2 == 0) else PALM_D
+            quad((x0 + nx * w0, y0 + ny * w0, z0 + d0), (x1 + nx * w1, y1 + ny * w1, z1 + d1),
+                 (x1, y1, z1), (x0, y0, z0), c)
+            quad((x0, y0, z0), (x1, y1, z1),
+                 (x1 - nx * w1, y1 - ny * w1, z1 + d1), (x0 - nx * w0, y0 - ny * w0, z0 + d0), PALM_C)
+
+
 for _py in range(-700, 701, 16):
-    _px = BW_X0 + 2.0
     _py += _prng.uniform(-3.0, 3.0)
-    _h = _prng.uniform(7.5, 11.0)
-    box(_px - 0.26, _px + 0.26, _py - 0.26, _py + 0.26, KERB, _h, TRUNK_C)
-    for _k in range(8):
-        _a = _k * 6.2832 / 8.0 + _prng.uniform(-0.22, 0.22)
-        _L = _prng.uniform(3.6, 4.8)
-        _dx, _dy = _math.cos(_a), _math.sin(_a)
-        _ex, _ey = _px + _dx * _L, _py + _dy * _L
-        _nx, _ny = -_dy * 0.52, _dx * 0.52
-        _mz = _h + 0.35
-        quad((_px, _py, _h), (_px + _nx, _py + _ny, _mz),
-             (_ex + _nx * 0.5, _ey + _ny * 0.5, _h - 0.75), (_ex, _ey, _h - 0.95), PALM_C)
-        quad((_px, _py, _h), (_ex, _ey, _h - 0.95),
-             (_ex - _nx * 0.5, _ey - _ny * 0.5, _h - 0.75), (_px - _nx, _py - _ny, _mz), PALM_C)
+    palm(BW_X0 + 2.0, _py, _prng.uniform(7.2, 11.4), _prng.uniform(0.35, 1.45), _prng.uniform(-0.20, 0.20))
     _palms += 1
 print("promenade palms: %d" % _palms)
 
@@ -1013,14 +1067,20 @@ while _y < 700.0:
     box(x-0.50, x+0.50, y-0.19, y+0.19, ZP+0.44, ZP+0.72, FURN['leaf'])
     _nf['planter'] += 1
 _y = -660.0
+_lastpole = None
 while _y < 700.0:
     _y += _frng.uniform(84.0, 120.0)
     y = _y + _frng.uniform(-5.0, 5.0)
     x = PW_X1 - 4.6
     post(x, y, 8.4, 0.19, FURN['pipe'], base=0.42)
     box(x-0.62, x+0.62, y-0.07, y+0.07, ZP+7.55, ZP+7.70, FURN['pipe'])
-    wire((x-0.55, y, ZP+7.55), (x-0.55, y+40.0, ZP+7.55), ZP+7.55, 0.9, FURN['pipe'], 0.03)
-    wire((x+0.55, y, ZP+7.55), (x+0.55, y+40.0, ZP+7.55), ZP+7.55, 1.1, FURN['pipe'], 0.03)
+    # A span runs to the NEXT pole, not 40 m into the air. The first version ran every wire
+    # forward by a fixed 40 m, so wherever the spacing was not exactly 40 m the wire ended in
+    # nothing, hanging as a dashed line across the sky. Main found one in the promenade frame.
+    if _lastpole is not None:
+        wire((_lastpole[0]-0.55, _lastpole[1], ZP+7.55), (x-0.55, y, ZP+7.55), ZP+7.55, 0.55, FURN['pipe'], 0.09)
+        wire((_lastpole[0]+0.55, _lastpole[1], ZP+7.55), (x+0.55, y, ZP+7.55), ZP+7.55, 0.70, FURN['pipe'], 0.09)
+    _lastpole = (x, y)
     _nf['pole'] += 1
 
 # --- gully gratings in both gutters, and patched pavement -------------------------------
