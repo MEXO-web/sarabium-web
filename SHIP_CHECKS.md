@@ -41,12 +41,17 @@ The page reports `LOADED prims=... sand=... water=...` and then
 `READY calls=... tris=...`. If it prints `LOAD ERROR` the file is not publishable, whatever
 the build printed. See `engine/README.md`.
 
-## Open defect: no visible cast shadows at a low sun (12 December, 03:26)
+## Shadows: a wrong call, corrected (12 December, 03:28)
 
-With the sun at azimuth 258, elevation 13, frames shot along the frontage show lit walls and
-no cast shadows on the road or the sand. Either the shadow camera does not cover the frame,
-or `sun.shadow.bias -0.0006` / `normalBias 0.25` is killing grazing shadows. Not yet
-diagnosed. Until it is, do not claim the light is finished.
+I reported "no visible cast shadows at a low sun" from two frames where the buildings had the
+sun behind them, so their shadows fell away from the camera. The shadows were rendering the
+whole time. The city street frame shows a shadow across the road and the aerial shows dark
+wedges east of the tall buildings. Lesson: before calling a renderer feature broken, point a
+camera at a place where the feature must be visible.
+
+The shadow box was still loose for a 3 km map: 520 m across at 2048 is 0.25 m per texel. It is
+now 300 m across (`shadow_span`, default 150) at 0.15 m per texel, bias -0.00015, normalBias
+0.04. Tighten it further if a close frame needs crisper contact shadows.
 
 ## Other things that bit us
 

@@ -60,9 +60,15 @@ sun.target.position.copy(TGT);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 const sc = sun.shadow.camera;
-sc.near = 1; sc.far = 2600; sc.left = -260; sc.right = 260; sc.top = 260; sc.bottom = -260;
-sun.shadow.bias = -0.0006;
-sun.shadow.normalBias = 0.25;
+// Fit the shadow box to the frame, not to the map. At a 13 degree sun the light is only
+// 135 m above the target, so a wide box spends its texels on ground nobody sees and
+// grazing shadows collapse into bias. 300 m across at 2048 is 0.15 m per texel.
+const SHADOW_SPAN = num('shadow_span', 150);
+sc.near = 1; sc.far = 2600;
+sc.left = -SHADOW_SPAN; sc.right = SHADOW_SPAN; sc.top = SHADOW_SPAN; sc.bottom = -SHADOW_SPAN;
+sc.updateProjectionMatrix();
+sun.shadow.bias = -0.00015;
+sun.shadow.normalBias = 0.04;
 scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(0xc2cfda, 0x7d6c52, 2.5);
 scene.add(hemi);
