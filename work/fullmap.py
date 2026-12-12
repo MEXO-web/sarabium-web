@@ -886,10 +886,12 @@ print("downtown cluster: %d towers, tallest %.0f m" % (_towers, (18 + 8) * FLOOR
 # --- palms along the promenade ----------------------------------------------------------
 # The boulevard frame is road, frontage, promenade, beach, sea. Without anything standing on
 # the promenade the middle of that frame is empty and the light has nothing to fall across.
-PALM_C = (0.075, 0.150, 0.055)   # lit frond green
-PALM_D = (0.048, 0.098, 0.038)   # a frond in its own shade, so the crown has depth
+PALM_C = (0.135, 0.255, 0.075)   # lit frond green: a palm against the sun is one of the
+                                 # brighter greens in a frame, not the darkest
+PALM_D = (0.092, 0.180, 0.052)   # a frond in its own shade, so the crown has depth
 TRUNK_C = (0.330, 0.275, 0.205)  # pale trunk, not a dark stick
-TRUNK_D = (0.268, 0.218, 0.158)  # the ring band between trunk sections
+TRUNK_D = (0.306, 0.253, 0.188)  # the ring band: 8 percent off the trunk, not 20. At 20
+                                 # percent and 2 m tall it read as a stone column, not rings
 COLS.extend([PALM_C, PALM_D, TRUNK_C, TRUNK_D])
 _prng = random.Random(771)
 _palms = 0
@@ -907,8 +909,11 @@ def palm(px, py, h, lean, curve):
     several lengths leaving the trunk upward, arching over and drooping, so the crown is wider
     than it is tall.
     """
+    # Triangle budget, set by Main on 12 Dec: the palms are a re-shape, not more geometry.
+    # 5 trunk segments of 4 quads (40 tris) and 7 fronds of 3 segments, each segment two quads
+    # forming a V (84 tris) is 124 per palm against 44 before, so 88 palms cost +7,040 tris.
     R0, R1 = 0.30, 0.155
-    nseg = 9
+    nseg = 5
     a0 = _prng.uniform(0.0, 6.283)
     lx, ly = _math.cos(a0) * lean, _math.sin(a0) * lean
     cx_, cy_ = _math.cos(a0 + 1.5708) * curve, _math.sin(a0 + 1.5708) * curve
@@ -928,13 +933,13 @@ def palm(px, py, h, lean, curve):
         quad((x0 + r0, y0 + r0, z0), (x1 + r1, y1 + r1, z1), (x1 - r1, y1 + r1, z1), (x0 - r0, y0 + r0, z0), col)
         quad((x0 - r0, y0 + r0, z0), (x1 - r1, y1 + r1, z1), (x1 - r1, y1 - r1, z1), (x0 - r0, y0 - r0, z0), col)
     tx, ty, tz, _ = pts[-1]
-    nf = 11
+    nf = 7
     for k in range(nf):
         a = k * 6.2832 / nf + _prng.uniform(-0.30, 0.30)
         L = _prng.uniform(2.9, 4.8)
         e0 = _math.radians(_prng.uniform(44.0, 70.0))
         drop = _math.radians(_prng.uniform(95.0, 145.0))
-        n = 4
+        n = 3
         spine = []
         x, y, z = tx, ty, tz
         for j in range(n + 1):
@@ -944,13 +949,16 @@ def palm(px, py, h, lean, curve):
             x += _math.cos(a) * _math.cos(ang) * step
             y += _math.sin(a) * _math.cos(ang) * step
             z += _math.sin(ang) * step
-            spine.append((x, y, z, 0.27 * (1.0 - 0.70 * t), ang))
+            # Width 0.42 m at the base tapering to 0.23 at the tip. The first pass tapered
+            # 0.27 to 0.08, so the outer two thirds of every frond was a 10 cm strip and the
+            # crown read as a spider at 2.6x: the leaf has to stay wide most of its length.
+            spine.append((x, y, z, 0.42 * (1.0 - 0.45 * t), ang))
         for j in range(n):
             x0, y0, z0, w0, g0 = spine[j]
             x1, y1, z1, w1, g1 = spine[j + 1]
             nx, ny = -_math.sin(a), _math.cos(a)
-            d0 = -0.05 * min(1.0, _math.sin(g0))
-            d1 = -0.05 * min(1.0, _math.sin(g1))
+            d0 = -0.09 * min(1.0, _math.sin(g0))
+            d1 = -0.09 * min(1.0, _math.sin(g1))
             c = PALM_C if (j % 2 == 0) else PALM_D
             quad((x0 + nx * w0, y0 + ny * w0, z0 + d0), (x1 + nx * w1, y1 + ny * w1, z1 + d1),
                  (x1, y1, z1), (x0, y0, z0), c)
