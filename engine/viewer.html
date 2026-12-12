@@ -416,6 +416,13 @@ loader.load('../work/full_blockout.glb', (gltf) => {
             m.color.multiplyScalar(0.26);
             m.roughness = 0.92; m.metalness = 0.0;
           }
+          // The bay's glazing is (0.335, 0.385, 0.455) at roughness 0.13: brighter than the wall
+          // around it, so the ground floor reads as a white band at eye level. Bring it down
+          // until the sign bands, not the glass, are the brightest thing down there.
+          if (m.name === 'mr_glass_sky') {
+            m.color.multiplyScalar(0.60);
+            m.roughness = 0.20;
+          }
         }
       });
       for (let i = 0; i < SN; i++) {
