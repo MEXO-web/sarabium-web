@@ -718,6 +718,26 @@ box(mx_ - 0.10, mx_ + 0.10, my_ - 0.10, my_ + 0.10, KERB + 1.56, KERB + MAN, G7)
 flatgrid(-HALF, SAND_X0, -HALF, HALF, SEA_Z + 0.02, WATER, 18.0, 0.45)
 
 T1 = time.time()
+# --- downtown cluster: a handful of towers that stand clearly above the roof field -------
+# The height field shapes the mass but nothing in it is a landmark. From the air a city needs
+# one thing the eye can point at, so these are placed on purpose rather than by the generator.
+import math as _math
+_TOWER_C = (961.7, -973.1)
+_towers = 0
+for _k in range(14):
+    _ang = _k * 2.399963229728653          # golden angle: a deterministic spread
+    _rad = 70.0 + 26.0 * (_k % 5) + 16.0 * (_k // 5)
+    _tx = _TOWER_C[0] + _rad * _math.cos(_ang)
+    _ty = _TOWER_C[1] + _rad * _math.sin(_ang)
+    _w = 24.0 + 6.0 * ((_k * 7) % 3)   # a tower needs a footprint, not a mast
+    _st = 11 + (_k * 5) % 9                # 11 to 19 storeys on 3.5 m floors
+    _h = _st * FLOOR_B
+    box(_tx - _w / 2, _tx + _w / 2, _ty - _w / 2, _ty + _w / 2, 0.0, _h, G3)
+    box(_tx - _w / 2 + 3.0, _tx + _w / 2 - 3.0, _ty - _w / 2 + 3.0, _ty + _w / 2 - 3.0,
+        _h, _h + 7.0, G3)                  # a set-back cap so it is not a plain extrusion
+    _towers += 1
+print("downtown cluster: %d towers, tallest %.0f m" % (_towers, (11 + 8) * FLOOR_B + 7.0))
+
 ALPHA = np.array([v[4] for v in V], np.float32)
 print("triangles %d  (built in %.1f s)" % (len(V), T1 - T0))
 
