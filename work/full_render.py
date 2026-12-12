@@ -142,7 +142,7 @@ def _tri(sx, sy, zc, c, a, sh, lam):
     _fz = np.clip((z[mm] - FOG_NEAR) / (FOG_FAR - FOG_NEAR), 0.0, 1.0)
     cc = np.asarray(c, float)
     _tone = None
-    if abs(cc[0] - 0.520) < 1e-4 and abs(cc[1] - 0.478) < 1e-4:
+    if abs(cc[0] - 0.694) < 1e-4 and abs(cc[1] - 0.554) < 1e-4:
         # SAND: tone comes from the surface position, not from the quad. Per-quad colour
         # quantises the beach into visible squares; grain and the wet/dry gradient are a
         # property of the surface, so they are evaluated per pixel here and the mesh stays

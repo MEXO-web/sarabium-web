@@ -38,11 +38,20 @@ COAST_X = float(os.environ.get('COAST_X', -650.0))   # waterline, sea to the wes
 HALF = 1500.0
 RES = float(os.environ.get('SH_RES', 2.0))
 
-G1 = (0.255, 0.257, 0.264)   # asphalt, GTA V dark with tone variation
-G2 = (0.395, 0.385, 0.365)   # pavement, boardwalk, kerb, median
-G3 = (0.455, 0.438, 0.415)   # building mass
-G4 = (0.190, 0.190, 0.195)   # door opening
-G5 = (0.520, 0.478, 0.370)   # sand, warm
+# PALETTE - fixed input from the buildings agent's measurement of the owner's clip
+# (hex converted to the linear values this pipeline shades with). Do not tune: change a
+# number only with Main's agreement, and say so when you do.
+#   facades mr_ochre #c08a3e, mr_terra #ab6448, mr_cream #c3b79c, mr_sage #6d6a58, mr_grey #9a9082
+FACADES = ((0.528, 0.254, 0.048), (0.404, 0.128, 0.065), (0.545, 0.474, 0.331),
+           (0.153, 0.145, 0.098), (0.322, 0.278, 0.222))
+G1 = (0.2333, 0.2220, 0.1995)  # asphalt: measured mean 0.2333 held, chroma raised to S 0.145
+G2 = (0.331, 0.254, 0.133)     # pavement mr_pav #9c8a66, boardwalk, median
+KERB_COL = (0.331, 0.290, 0.232)  # kerb mr_kerb #9c9385 (KERB itself is the kerb HEIGHT)
+G3 = (0.390, 0.256, 0.153)     # building mass = mean of the five facades until buildings
+                               # pick a facade per building
+G4 = (0.190, 0.190, 0.195)     # door opening
+G5 = (0.694, 0.554, 0.325)     # sand: light warm tan, MY estimate (#d9c49a converted);
+                               # no measured sand value exists yet
 G6 = (0.230, 0.250, 0.310)   # car
 G7 = (0.700, 0.680, 0.620)   # mannequin
 G0 = (0.300, 0.296, 0.286)   # block interior ground
