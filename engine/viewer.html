@@ -416,10 +416,14 @@ loader.load('../work/full_blockout.glb', (gltf) => {
           if (/sf_(back|counter|goods|floor|interior|dark)/.test(m.name)) {
             m.color.multiplyScalar(0.26); m.roughness = 0.92; m.metalness = 0.0;
           }
-          if (m.name === 'mr_glass_sky') { m.color.multiplyScalar(0.42); m.roughness = 0.20; }
+          if (m.name === 'mr_glass_sky') { m.color.multiplyScalar(0.12); m.roughness = 0.55; m.envMapIntensity = 0.10; }
         }
       });
-      const wins = [];
+      const SIGN_PAL = [
+        [0.520, 0.480, 0.400], [0.500, 0.200, 0.170], [0.420, 0.440, 0.300],
+        [0.300, 0.360, 0.440], [0.580, 0.520, 0.380], [0.360, 0.300, 0.280]
+      ];
+      const wins = [], bays_list = [];
       let bays = 0, builds = 0;
       for (const b of FR.buildings) {
         if (b.y1 <= SY - RANGE || b.y0 >= SY + RANGE) continue;
@@ -433,10 +437,25 @@ loader.load('../work/full_blockout.glb', (gltf) => {
           const outer = new THREE.Object3D();
           outer.rotation.z = -Math.PI / 2;
           const inner = g.scene.clone(true);
+          // Sign band: the glb's sign texture is a red/yellow/blue stripe that repeats on every
+          // bay and reads as a barber pole down the street. Replace it with a flat painted board
+          // tinted from a muted palette, so each shop is one colour and the run stops repeating.
+          inner.traverse((o) => {
+            if (!o.isMesh) return;
+            for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+              if (!m || m.name !== 'mr_sign_1') continue;
+              const p = SIGN_PAL[(bays + i) % SIGN_PAL.length];
+              m.map = null;
+              m.color.setRGB(p[0], p[1], p[2]);
+              m.roughness = 0.88;
+              m.needsUpdate = true;
+            }
+          });
           inner.rotation.x = Math.PI / 2;
           outer.add(inner);
           outer.position.set(faceX, yy, 0.0);
           scene.add(outer);
+          bays_list.push([faceX, yy, builds - 1]);
           bays++;
           for (let st = 1; st < b.floors; st++) {
             const zz = 4.20 + (st - 1) * 3.60 + 0.90;
@@ -445,6 +464,31 @@ loader.load('../work/full_blockout.glb', (gltf) => {
           }
         }
       }
+      // Awnings: a sloped canvas over each bay, one colour per building so a block reads as
+      // one shop and its neighbour differs. Span 3.00 of the 4.00 pitch leaves a visible gap
+      // between awnings; the canvas is deliberately dark so the low sun does not clip it white.
+      const awnGeo = new THREE.BoxGeometry(1.50, 3.00, 0.12);
+      const awnMats = [
+        new THREE.MeshStandardMaterial({ color: new THREE.Color(0.620, 0.580, 0.500), roughness: 0.95 }),
+        new THREE.MeshStandardMaterial({ color: new THREE.Color(0.550, 0.280, 0.240), roughness: 0.95 }),
+        new THREE.MeshStandardMaterial({ color: new THREE.Color(0.340, 0.420, 0.440), roughness: 0.95 })
+      ];
+      const awnList = [[], [], []];
+      bays_list.forEach(([fx, yy, bi]) => { awnList[bi % 3].push([fx, yy]); });
+      awnMats.forEach((mat, ci) => {
+        const arr = awnList[ci];
+        if (!arr.length) return;
+        const im = new THREE.InstancedMesh(awnGeo, mat, arr.length);
+        const M2 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+        arr.forEach(([fx, yy], k) => {
+          e.set(0, 0, 0.32);
+          q.setFromEuler(e);
+          M2.compose(new THREE.Vector3(fx - 0.70, yy, 2.66), q, new THREE.Vector3(1, 1, 1));
+          im.setMatrixAt(k, M2);
+        });
+        im.instanceMatrix.needsUpdate = true;
+        scene.add(im);
+      });
       const paneGeo  = new THREE.BoxGeometry(0.14, 0.92, 1.40);
       const frameGeo = new THREE.BoxGeometry(0.12, 1.14, 1.62);
       const paneMat  = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.185, 0.225, 0.270), roughness: 0.16, metalness: 0.0 });
