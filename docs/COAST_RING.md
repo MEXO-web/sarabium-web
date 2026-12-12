@@ -109,3 +109,33 @@ new level to the waterline.
 Every umbrella foot within 9 cm of every other is the tell that says flat plane. It is a better
 test than any gradient measurement, because it measures the thing a photograph shows: if the
 furniture all stands at one height, the ground under it is a table.
+
+## The shape B will be built to, decided 12 December 2026
+
+Locked by Ahmed. Build it as one change, after the 11:00 report, not before.
+
+Heights. Coast road 0.05, esplanade 0.15 as the road's frontage and unchanged, boardwalk band
+(the 5 m from z 29.4 to 34.4) a deck at 1.20, sea wall 0.90 m on its south side down to the sand
+at 0.30, sand falls 0.30 to 0.00 at the waterline over 40 m, a 0.75 per cent beach. Only the
+boardwalk becomes the deck: one wall in the picture instead of two, and the raised walk is the
+thing you stand on to look at the sea, which is what the Vespucci reference shows. The alternative,
+raising the esplanade as well, makes the road's whole frontage a climb and doubles every piece of
+the join.
+
+Steps. Six risers of 0.150, going 0.30, run 1.80 m, a 1.5 m landing at the top and at the bottom.
+A flight that starts straight off the deck is where a lip appears.
+
+Where the flights go. Twenty: one at each of the ten mouths, and ten intermediate so no gap
+exceeds 150 m. Widest gap 122.5 m. Ends: 84 m from the west edge to the first, 91 m from the last
+to the east edge.
+
+  mouth   78.3   mouth  195.5   mouth  209.0   fill  323.5   fill  438.0
+  mouth  552.4   mouth  616.6   mouth  658.8   fill  759.2   fill  859.6
+  mouth  960.0   fill 1082.6   fill 1205.1   fill 1327.6   fill 1450.2
+  mouth 1572.7   mouth 1628.2   fill 1731.0   fill 1833.8   mouth 1936.5
+
+The long stretch between 960 and 1572 takes four fills at 122.5 m rather than five at 102, because
+122.5 already sits under the limit and five would crowd a stretch where the reference is thinner.
+
+Probes before it is sent: walking lines at 5 cm on every flight - top landing, treads, bottom
+landing - and the bottom landing against the sand, which is the join not yet tested.
