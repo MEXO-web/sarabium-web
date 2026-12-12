@@ -80,6 +80,35 @@ Consequence for cameras: a camera looking into a 13 degree sun blows out. Shoot 
 behind-right. The hero looking west does not work; the hero looking south along the frontage
 does.
 
+## A frame is ready when the console is clean (12 December, 04:05)
+
+The rule at the top says a file is ready when the loader that will consume it has opened it.
+The same test applies one level up: a frame is ready when the console is clean, not when the
+picture looks right. These four are all the same failure, a build that runs and a picture that
+reads as plausible while the thing underneath is broken.
+
+1. **A shader that fails to compile draws nothing, and what shows through it looks like a
+   scene.** The water fragment shader called a noise helper that was defined only in the sand
+   material, failed to link, and the sea was replaced by the sand bed for two commits. The
+   symptom was sand to the horizon where water should be, plus a bright streak where the sky
+   glow leaked through. Test: read the page console for `THREE.WebGLProgram: Shader Error`
+   before believing any frame. Any helper two shaders use must be defined in each of them.
+
+2. **A normal perturbation is a slope, not an amplitude.** 0.03 m of ripple at a 0.62 m
+   wavelength is about a 40 percent slope, which is a furrow: forty metres of beach read as a
+   ploughed field. Sand belongs at 0.001 to 0.005 of slope.
+
+3. **Unfiltered high-frequency surface detail aliases into stripes at grazing angles.** At a
+   beach camera's height the surface is seen at a few degrees, and value noise at 5 cm and
+   15 cm plus ripple normals at 0.38 m all alias into wide parallel bands that read as
+   corrugation. Fade every octave by distance and view angle, and drop what the view cannot
+   resolve.
+
+4. **`flatShading: false` renders the sand black** because the exported geometry carries no
+   shared vertex normals; give the surface an analytic normal instead. The other way,
+   `flatShading: true` on a beach built as 10 m rows, gives every row its own facet, which at
+   a grazing angle is a venetian blind.
+
 ## Cameras land inside buildings
 
 A position picked from coordinates alone is inside a block roughly half the time, and the
