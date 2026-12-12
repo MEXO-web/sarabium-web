@@ -100,11 +100,12 @@ G8 = (0.330, 0.322, 0.312)   # floor reveal band: same grey family, a shade dark
                              # reads as a line at any angle, no material
 WATER = (0.120, 0.290, 0.430)
 UMB_CANOPY = [(0.560, 0.520, 0.450), (0.430, 0.180, 0.150), (0.200, 0.300, 0.345)]
-LOUNG_C = (0.520, 0.490, 0.430)
+LOUNG_C = [(0.640, 0.615, 0.560), (0.235, 0.290, 0.375), (0.560, 0.255, 0.170)]
+LOUNG_FRAME = (0.170, 0.165, 0.155)
 PERSON_C = [(0.600, 0.520, 0.420), (0.640, 0.300, 0.240), (0.280, 0.360, 0.480),
             (0.220, 0.200, 0.190)]
 COLS = [G0, G1, G2, G3, G4, G5, G6, G7, WATER, G8, MARK_C]
-COLS.extend(UMB_CANOPY + [LOUNG_C] + PERSON_C)
+COLS.extend(UMB_CANOPY + list(LOUNG_C) + [LOUNG_FRAME] + PERSON_C)
 
 V = []
 
@@ -759,27 +760,33 @@ def umbrella(cx, cy, dia=2.4, col=None, tilt=0.0):
 def lounger(cx, cy, ang, col=None):
     """A sunbed: a low slab with a raised back, 1.9 m long. The back is what makes it read as
     furniture rather than a box at distance."""
-    col = col if col is not None else LOUNG_C
-    z0 = sand_z(cx)
+    col = col if col is not None else LOUNG_C[0]
+    z0 = sand_z(cx) - 0.45   # sunk 45 cm: the sand mesh is built in 10 m rows, so an object
+                             # sat exactly on the analytic sand height floats wherever the
+                             # mesh dips under it. Sinking costs nothing and never floats.
     ca, sa = math.cos(ang), math.sin(ang)
     hl, hw = 0.95, 0.34
     pts = [(cx + ca * hl - sa * hw, cy + sa * hl + ca * hw),
            (cx + ca * hl + sa * hw, cy + sa * hl - ca * hw),
            (cx - ca * hl + sa * hw, cy - sa * hl - ca * hw),
            (cx - ca * hl - sa * hw, cy - sa * hl + ca * hw)]
-    top = z0 + 0.36
+    top = z0 + 0.81
+    # two-tone: dark frame on the sides, pale mattress on top and on the back. One colour made
+    # every sunbed read as a sheet of paper lying on the sand, because a pale object on pale
+    # sand has no edge at 10 m.
     for i in range(4):
         a = pts[i]; b = pts[(i + 1) % 4]
-        quad((a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], top), (a[0], a[1], top), col)
+        quad((a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], top), (a[0], a[1], top), LOUNG_FRAME)
     quad((pts[0][0], pts[0][1], top), (pts[1][0], pts[1][1], top),
          (pts[2][0], pts[2][1], top), (pts[3][0], pts[3][1], top), col)
     # backrest: a real quad off the head end, four distinct corners. The first version passed
     # the same point twice, which collapses the quad to a triangle and made every sunbed read
     # as a sheet of paper lying on the sand.
-    hx, hy = -ca * 0.30, -sa * 0.30
-    quad((pts[0][0], pts[0][1], top), (pts[3][0], pts[3][1], top),
-         (pts[3][0] + hx, pts[3][1] + hy, top + 0.44),
-         (pts[0][0] + hx, pts[0][1] + hy, top + 0.44), col)
+    hx, hy = -ca * 0.34, -sa * 0.34
+    for (q0, q1) in ((pts[0], pts[3]), (pts[1], pts[2])):
+        quad((q0[0], q0[1], top), (q1[0], q1[1], top),
+             (q1[0] + hx, q1[1] + hy, top + 0.38),
+             (q0[0] + hx, q0[1] + hy, top + 0.38), col)
 
 
 def person(cx, cy, col):
@@ -822,6 +829,8 @@ while _uy < HALF - 60.0:
     _cx = SAND_X1 - _brng.uniform(8.0, 36.0)
     _cy = _uy + _brng.uniform(-6.0, 6.0)
     _size = _brng.choice([2, 3, 4, 5, 5, 6, 7, 9, 11])
+    if os.environ.get('DUMPC') and -330.0 < _cy < -190.0:
+        print('CLUSTER cx=%.1f cy=%.1f n=%d' % (_cx, _cy, _size))
     for _i in range(_size):
         _ox = _brng.uniform(-6.5, 6.5)
         _oy = _brng.uniform(-6.5, 6.5)
@@ -831,7 +840,8 @@ while _uy < HALF - 60.0:
         nu += 1
         if _brng.random() < 0.55:
             lounger(_cx + _ox + _brng.uniform(-1.8, 1.8), _cy + _oy + _brng.uniform(-1.8, 1.8),
-                    _brng.uniform(0.0, 3.14), LOUNG_C)
+                    _brng.uniform(0.0, 3.14),
+                    LOUNG_C[_brng.choices((0, 1, 2), weights=(6, 3, 2))[0]])
             nlo += 1
     for _i in range(_hrng.randrange(0, 3)):
         person(_cx + _hrng.uniform(-9.0, 9.0), _cy + _hrng.uniform(-11.0, 11.0),
@@ -855,7 +865,7 @@ T1 = time.time()
 # --- downtown cluster: a handful of towers that stand clearly above the roof field -------
 # The height field shapes the mass but nothing in it is a landmark. From the air a city needs
 # one thing the eye can point at, so these are placed on purpose rather than by the generator.
-import math as _math
+import math, os as _math
 _TOWER_C = (961.7, -973.1)
 _towers = 0
 for _k in range(9):
