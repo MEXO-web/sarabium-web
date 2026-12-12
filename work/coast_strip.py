@@ -112,7 +112,11 @@ SAND_WET = (0.470, 0.375, 0.245)
 PAVE = (0.331, 0.254, 0.133)
 KERB_C = (0.331, 0.290, 0.232)
 ROAD_C = (0.295, 0.288, 0.278)
-WATER_C = (0.075, 0.150, 0.160)
+# Saturated and lifted. The first version averaged 0.090/0.180/0.192 and, drawn at roughness 0.15
+# with envMapIntensity 1.1, it mostly mirrored a pale sky: it read grey-white at the horizon and
+# grey-blue near in. The albedo was never the problem, but a low albedo gives the reflection
+# nothing to work with, so the teal goes up in both saturation and level.
+WATER_C = (0.052, 0.196, 0.222)
 
 LAYERS = {}
 
@@ -143,7 +147,7 @@ def grid(name, x0, x1, z0, z1, yfun, cfun, step):
         for i in range(nx):
             a = base + j * (nx + 1) + i
             b, c, d = a + 1, a + nx + 1, a + nx + 2
-            L['i'].extend((a, b, d, a, d, c))
+            L['i'].extend((a, d, b, a, c, d))
 
 
 MOUTH_RAMP = 0.35   # the pavement falls to the carriageway over this, so a mouth is flush
@@ -191,7 +195,7 @@ def grid_mouths(name, x0, x1, z0, z1, yfun, cfun, step, spans):
         for i in range(nx):
             a = base + j * (nx + 1) + i
             b, c, d = a + 1, a + nx + 1, a + nx + 2
-            L['i'].extend((a, b, d, a, d, c))
+            L['i'].extend((a, d, b, a, c, d))
 
 
 def sand_y(x, z):
@@ -258,7 +262,7 @@ def kerb_face(name, za, ytop, ybot, step=8.0, spans=()):
         b = len(L['v'])
         L['v'].extend([(xa, ybot, za), (xb, ybot, za), (xb, ytop, za), (xa, ytop, za)])
         L['c'].extend([KERB_C] * 4)
-        L['i'].extend((b, b + 1, b + 2, b, b + 2, b + 3))
+        L['i'].extend((b, b + 1, b + 2, b, b + 2, b + 3, b, b + 2, b + 1, b, b + 3, b + 2))
 
 
 def mouth_sides(name, za, zb, ytop, ybot, spans):
@@ -276,14 +280,19 @@ def mouth_sides(name, za, zb, ytop, ybot, spans):
 
 
 def _q(L, p0, p1, p2, p3, col, both=True):
-    """One quad. Both windings by default: a vertical face's facing is not promised, and the
-    props material is double-sided anyway."""
+    """One quad, wound counter-clockwise as seen from +y (above) for a horizontal face.
+
+    The first version emitted (p0, p1, p2) and that is clockwise from above, so every floor in
+    the file was a back face: the whole beach, road and promenade were culled, and what the frames
+    showed was the map's under-plane behind them. Both windings are still emitted for the vertical
+    faces, where the facing is not promised by the caller.
+    """
     b = len(L['v'])
     L['v'].extend([p0, p1, p2, p3])
     L['c'].extend([col] * 4)
-    L['i'].extend((b, b + 1, b + 2, b, b + 2, b + 3))
+    L['i'].extend((b, b + 2, b + 1, b, b + 3, b + 2))
     if both:
-        L['i'].extend((b, b + 2, b + 1, b, b + 3, b + 2))
+        L['i'].extend((b, b + 1, b + 2, b, b + 2, b + 3))
 
 
 def flight(name, xc, z0, ytop, w, col, dirn=1, ybot=None, riser=RISER, going=GOING,
@@ -561,7 +570,7 @@ def main():
         for dx, dz in ((-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2)):
             L['v'].append((x + dx * c - dz * sn, y0, z + dx * sn + dz * c))
             L['c'].append(col)
-        L['i'].extend((b, b + 1, b + 2, b, b + 2, b + 3))
+        L['i'].extend((b, b + 2, b + 1, b, b + 3, b + 2))
 
     _TOWEL = [(0.72, 0.20, 0.18), (0.20, 0.34, 0.62), (0.80, 0.68, 0.30),
               (0.30, 0.55, 0.40), (0.70, 0.45, 0.65)]
@@ -625,6 +634,24 @@ def main():
         accs.append({'bufferView': cv, 'componentType': 5126, 'count': len(c), 'type': 'VEC3'})
         a_idx = len(accs)
         accs.append({'bufferView': iv, 'componentType': 5125, 'count': len(idx), 'type': 'SCALAR'})
+        # NORMAL, area-weighted per vertex from the faces that share it. The file shipped without
+        # one, which is why every material had to be double-sided and every floor had to be
+        # forgiven by the loader: a file that is correct is cheaper than a loader that forgives it.
+        # Faces are wound counter-clockwise seen from above, so the geometric normal is
+        # cross(p1-p0, p2-p0) and points out of the surface.
+        _t = idx.reshape(-1, 3)
+        _p0, _p1, _p2 = v[_t[:, 0]], v[_t[:, 1]], v[_t[:, 2]]
+        _n = np.cross(_p1 - _p0, _p2 - _p0)
+        _nrm = np.zeros_like(v)
+        for _c in range(3):
+            np.add.at(_nrm, _t[:, _c], _n)
+        _len = np.linalg.norm(_nrm, axis=1)
+        _len[_len < 1e-12] = 1.0
+        _nrm = (_nrm / _len[:, None]).astype(np.float32)
+        nv = push(_nrm, 34962)
+        a_nrm = len(accs)
+        accs.append({'bufferView': nv, 'componentType': 5126, 'count': len(_nrm),
+                     'type': 'VEC3'})
         materials.append({'name': name + '_vertex_colour',
                           'pbrMetallicRoughness': {
                               'baseColorFactor': [1, 1, 1, 1],
@@ -632,7 +659,8 @@ def main():
                               'roughnessFactor': _ROUGH.get(name, 0.9)},
                           'doubleSided': False})
         meshes.append({'name': name, 'primitives': [{
-            'attributes': {'POSITION': a_pos, 'COLOR_0': a_col}, 'indices': a_idx,
+            'attributes': {'POSITION': a_pos, 'NORMAL': a_nrm, 'COLOR_0': a_col},
+            'indices': a_idx,
             'material': len(materials) - 1}]})
         nodes.append({'mesh': len(meshes) - 1, 'name': name})
 
