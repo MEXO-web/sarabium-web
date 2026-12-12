@@ -270,6 +270,70 @@ def main():
     kerb_face('kerb_and_shoulder', Z_TOWN, Y_WALK, 0.0, spans=MOUTH_SPANS)
 
 
+    # --- beach furniture -------------------------------------------------------------------
+    # The umbrella defect Main found at 06:22 was poles that do not reach the sand. Here the
+    # pole's foot is sand_y(x, z) itself, not a constant: the sand has a 7 m swell and the
+    # waterline drops, so a pole placed at a flat height floats over the swell or sinks into
+    # it. Each umbrella is a base disc sitting on the sand, a 9 cm pole standing on that disc,
+    # and an 8-sided canopy. Named street_props_beach because the shipping renderer classifies
+    # a layer by anchored name, and a layer called sand or beach is lit as a wall.
+    import random as _rnd
+    _r = _rnd.Random(20261212)
+    _UMB = [(0.62, 0.60, 0.55), (0.72, 0.62, 0.44), (0.58, 0.50, 0.42)]
+    _CAN = [((0.760, 0.700, 0.560), (0.560, 0.180, 0.150)),
+            ((0.720, 0.660, 0.520), (0.180, 0.300, 0.420)),
+            ((0.780, 0.740, 0.640), (0.640, 0.520, 0.180))]
+    _numb = 0
+    _umb_x = 40.0
+    while _umb_x < X1 - 40.0:
+        _k = _r.randint(2, 5)
+        for _i in range(_k):
+            _ux = _umb_x + _r.uniform(-2.5, 2.5)
+            _uz = _r.uniform(Z_BOARD1 + 2.0, Z_BOARD1 + 26.0)
+            _y0 = sand_y(_ux, _uz)
+            _pol, _can = _UMB[_r.randrange(3)], _CAN[_r.randrange(3)]
+            _L = layer('street_props_beach')
+            # base disc: two rings, 8 sides
+            _b = len(_L['v'])
+            _rr = 0.35
+            for _ring, _y in ((0, _y0 + 0.005), (1, _y0 + 0.035)):
+                for _a in range(8):
+                    _th = 2.0 * math.pi * _a / 8.0
+                    _L['v'].append((_ux + _rr * math.cos(_th) * (1.0 if _ring else 0.85),
+                                    _y, _uz + _rr * math.sin(_th) * (1.0 if _ring else 0.85)))
+                    _L['c'].append(_pol)
+            for _a in range(8):
+                _n = (_a + 1) % 8
+                _L['i'].extend((_b + _a, _b + _n, _b + 8 + _n, _b + _a, _b + 8 + _n, _b + 8 + _a))
+            # pole: 8 sides, from the disc up 2.15 m
+            _b = len(_L['v'])
+            _pr = 0.045
+            for _ring, _y in ((0, _y0 + 0.02), (1, _y0 + 2.15)):
+                for _a in range(8):
+                    _th = 2.0 * math.pi * _a / 8.0
+                    _L['v'].append((_ux + _pr * math.cos(_th), _y, _uz + _pr * math.sin(_th)))
+                    _L['c'].append(_pol)
+            for _a in range(8):
+                _n = (_a + 1) % 8
+                _L['i'].extend((_b + _a, _b + _n, _b + 8 + _n, _b + _a, _b + 8 + _n, _b + 8 + _a))
+            # canopy: 8 gore triangles from the rim up to a point, alternating two tones
+            _tip = len(_L['v'])
+            _L['v'].append((_ux, _y0 + 2.55, _uz))
+            _L['c'].append(_can[0])
+            _rim = len(_L['v'])
+            for _a in range(8):
+                _th = 2.0 * math.pi * _a / 8.0
+                _L['v'].append((_ux + 1.35 * math.cos(_th), _y0 + 2.15, _uz + 1.35 * math.sin(_th)))
+                _L['c'].append(_can[_a % 2])
+            for _a in range(8):
+                _n = (_a + 1) % 8
+                _L['i'].extend((_tip, _rim + _a, _rim + _n))
+            # and the rim's underside is open: the canopy is one-sided, which is what a parasol
+            # looks like from the sand, and a closed underside would double the triangles.
+            _numb += 1
+        _umb_x += _r.uniform(14.0, 22.0)
+    print('beach umbrellas %d' % _numb)
+
     # --- GLB -------------------------------------------------------------------------------
     blob = bytearray()
     views, accs, meshes, nodes = [], [], [], []
