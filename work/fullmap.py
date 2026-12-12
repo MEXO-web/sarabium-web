@@ -7,7 +7,10 @@ the box:
   line, a 2.2 x 1.0 door 2 cm proud of each shopfront
   back row 4-6 storeys on 3.5 m floors, set back 24-30 m
   setback towers 9-12 storeys
-  coastal road 21.0 m curb to curb = 2.5 parking + 4 x 3.5 lanes + 2.0 median, kerbs
+  coastal road 10.5 m curb to curb = 1.75 parking + 3.5 lane + 3.5 lane + 1.75 parking,
+  kerbs, one painted centre line (narrowed from 21.0 m on Main's instruction 12 Dec 04:22:
+  the block measured 14.0 m and is moving to 10.5 m; a 21 m road with shops beside it reads
+  as a motorway, whatever the lane width is)
   inner streets at their OSM width class (14.0 / 13.0 for the two the owner named)
   beach: 45 m sand slope, 5 m boardwalk, 4 m pavement, then the 21 m coast road
   beach object massing: lifeguard towers, kiosks, umbrella discs
@@ -26,9 +29,12 @@ T0 = time.time()
 D = '/downloads/sarabium/'
 
 # --- owner numbers, every one a variable ------------------------------------
-ROAD_MAIN = 21.0; LANE_W = 3.5; PARK_W = 2.5; MEDIAN_W = 2.0
+ROAD_MAIN = 10.5; LANE_W = 3.5; PARK_W = 1.75; MEDIAN_W = 0.12
 ROAD_CROSS = 14.0; ROAD_CROSS2 = 13.0
-PAVE_MAIN = 4.0; PAVE_SHOP = 3.0
+# The 10.5 m taken out of the carriageway goes into the esplanade, not the shop footway:
+# the frontage line is a built edge that the bay pitch, the break and frontage.json all key
+# off, and 3.0 m is already a correct urban footway. The esplanade is the flexible surface.
+PAVE_MAIN = 14.5; PAVE_SHOP = 3.0
 KERB = 0.15
 BOARDWALK = 5.0; SAND_RUN = 40.0; SEA_Z = -0.05; SAND_TOP = 0.12
 # 40 m of sand plus the 5 m promenade puts the promenade edge 45 m from the waterline,
@@ -149,8 +155,9 @@ PW_X0 = BW_X1; PW_X1 = PW_X0 + PAVE_MAIN
 RM_X0 = PW_X1; RM_X1 = RM_X0 + ROAD_MAIN
 PE_X0 = RM_X1; PE_X1 = PE_X0 + PAVE_SHOP
 FRONT_X = PE_X1
-MED_X0 = RM_X0 + PARK_W + 2 * LANE_W; MED_X1 = MED_X0 + MEDIAN_W
-assert abs((RM_X1 - RM_X0) - (2 * PARK_W + 4 * LANE_W + MEDIAN_W)) < 1e-6
+MED_X0 = RM_X0 + PARK_W + LANE_W - MEDIAN_W / 2.0; MED_X1 = MED_X0 + MEDIAN_W
+assert abs((RM_X1 - RM_X0) - (2 * PARK_W + 2 * LANE_W)) < 1e-6  # MEDIAN_W is paint, not width
+assert abs((RM_X1 - RM_X0) - 10.5) < 1e-6, 'coast road must be 10.5 m kerb to kerb'
 
 # --- clip every OSM segment to the land side of the frontage line ------------
 def clip_x(a, b, xmin):
@@ -359,7 +366,7 @@ edges = [-HALF] + [v for m in merged for v in (m[0] - 8.0, m[1] + 8.0)] + [HALF]
 for i in range(0, len(edges) - 1, 2):
     ya, yb = edges[i], edges[i + 1]
     if yb - ya > 1.0:
-        # painted median: flat paint on the asphalt, 8 mm up so it never z-fights
+        # painted centre line, not a median: flat paint 8 mm up so it never z-fights
         flatgrid(MED_X0, MED_X1, ya, yb, 0.008, MARK_C, 40.0)
 print("coast road junctions (T mouths): %d" % len(merged))
 
