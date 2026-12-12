@@ -1,0 +1,217 @@
+"""Coast strip for the shipping map: the ground layers only (Stage 1, step 2).
+
+The shipping map is an inland 2 km square (ground x -6..2028, z -2028..1) with a 30 m canal
+along its west edge whose water runs off the south edge at z -2048 while the ground stops at
+z -2028. That is the one place in the map where water already meets the map edge, so the coast
+is appended at the SOUTH edge and the canal mouth becomes the harbour mouth. Main confirmed
+this on 12 Dec after the west edge was ruled out: a sea to the west would put the promenade
+behind a 30 m canal with no way to walk to it.
+
+Bands, reading from the town outward (z decreasing), shipping frame, y up:
+
+    z -2028 .. -2031.0   footway        3.0 m   y 0.15
+    z -2031 .. -2041.5   coast road    10.5 m   y 0.05
+    z -2041.5 .. -2056   esplanade     14.5 m   y 0.15
+    z -2056 .. -2061     boardwalk      5.0 m   y 0.15
+    z -2061 .. -2101     sand          40.0 m   y 0.12 down to -0.05
+    z -2101 outward      sea                   y -0.05
+
+Layer names follow the shipping renderer (look.js): MAP_LAYER is anchored at the start,
+FLAT_MAT is not, so ground_sand, ground_pavement, kerb_and_shoulder, road_surface_coast and
+water_coast all classify as floor. A layer named "sand" or "beach" would classify as a wall.
+
+Output: work/coast_strip.glb, its own file, its own unit. Nothing here goes into map.glb.
+"""
+import json
+import math
+import struct
+
+import numpy as np
+
+OUT = '/downloads/sarabium/work/coast_strip.glb'
+
+X0, X1 = -6.0, 2028.0
+# The map's SOUTH edge. three.js is Y-up with north at -Z, so the ground's southern edge is
+# the LARGEST z, at 1.4, not the smallest: z -2028 is the map's north edge, where the sun at
+# azimuth 145 sits behind the town and the sea would be lit from behind. Main's condition that
+# the sun stays over the water fixes the edge as this one.
+Z_TOWN = 1.4
+FOOT, ROAD, ESP, BOARD, SAND = 3.0, 10.5, 14.5, 5.0, 40.0
+Y_WALK, Y_ROAD, Y_SAND_TOP, Y_WATER = 0.15, 0.05, 0.12, -0.05
+
+Z_FOOT1 = Z_TOWN + FOOT
+Z_ROAD1 = Z_FOOT1 + ROAD
+Z_ESP1 = Z_ROAD1 + ESP
+Z_BOARD1 = Z_ESP1 + BOARD
+Z_SAND1 = Z_BOARD1 + SAND
+
+SAND_DRY = (0.560, 0.500, 0.395)
+SAND_WET = (0.395, 0.360, 0.300)
+PAVE = (0.331, 0.254, 0.133)
+KERB_C = (0.331, 0.290, 0.232)
+ROAD_C = (0.295, 0.288, 0.278)
+WATER_C = (0.075, 0.150, 0.160)
+
+LAYERS = {}
+
+
+def layer(name):
+    if name not in LAYERS:
+        LAYERS[name] = {'v': [], 'c': [], 'i': []}
+    return LAYERS[name]
+
+
+def hash01(x, z, salt=0.0):
+    v = math.sin(x * 12.9898 + z * 78.233 + salt) * 43758.5453
+    return v - math.floor(v)
+
+
+def grid(name, x0, x1, z0, z1, yfun, cfun, step):
+    L = layer(name)
+    nx = max(1, int(round((x1 - x0) / step)))
+    nz = max(1, int(round((z1 - z0) / step)))
+    base = len(L['v'])
+    for j in range(nz + 1):
+        z = z0 + (z1 - z0) * j / nz
+        for i in range(nx + 1):
+            x = x0 + (x1 - x0) * i / nx
+            L['v'].append((x, yfun(x, z), z))
+            L['c'].append(cfun(x, z))
+    for j in range(nz):
+        for i in range(nx):
+            a = base + j * (nx + 1) + i
+            b, c, d = a + 1, a + nx + 1, a + nx + 2
+            L['i'].extend((a, b, d, a, d, c))
+
+
+def sand_y(x, z):
+    """Sand falls from the boardwalk to the waterline with a 7 m swell on it: a shape that
+    survives distance, unlike the 5 cm grain that fades out by 45 m."""
+    t = min(1.0, max(0.0, (z - Z_BOARD1) / SAND))
+    y = Y_SAND_TOP + (Y_WATER - Y_SAND_TOP) * (t ** 1.35)
+    y += 0.030 * math.sin((z - Z_BOARD1) * 0.42 + 1.7) * (1.0 - 0.55 * t)
+    y += 0.018 * math.sin((z - Z_BOARD1) * 1.13 + x * 0.07)
+    return y
+
+
+def sand_c(x, z):
+    """Wet and dry banding plus tone patchiness: the layer that carries the beach past 20 m,
+    where the fine ripple is gone. Without it the sand reads as one flat tan."""
+    t = min(1.0, max(0.0, (z - Z_BOARD1) / SAND))
+    wet = 0.0
+    if t > 0.72:
+        wet = min(1.0, (t - 0.72) / 0.20)
+    wet = wet * wet * (3 - 2 * wet)
+    n = hash01(math.floor(x / 9.0), math.floor(z / 9.0), 3.1)
+    m = hash01(math.floor(x / 2.3), math.floor(z / 2.3), 7.7)
+    k = 0.90 + 0.20 * n + 0.06 * m
+    return tuple((SAND_DRY[i] * (1 - wet) + SAND_WET[i] * wet) * k for i in range(3))
+
+
+def pave_c(x, z):
+    k = 0.94 + 0.12 * hash01(math.floor(x / 3.1), math.floor(z / 3.1), 1.3)
+    return tuple(c * k for c in PAVE)
+
+
+def road_c(x, z):
+    k = 0.93 + 0.14 * hash01(math.floor(x / 7.0), math.floor(z / 7.0), 5.5)
+    return tuple(c * k for c in ROAD_C)
+
+
+def const(y, col):
+    return (lambda x, z: y), (lambda x, z: col)
+
+
+def kerb_face(name, za, ytop, ybot, step=8.0):
+    L = layer(name)
+    n = int(round((X1 - X0) / step))
+    for i in range(n):
+        xa = X0 + (X1 - X0) * i / n
+        xb = X0 + (X1 - X0) * (i + 1) / n
+        b = len(L['v'])
+        L['v'].extend([(xa, ybot, za), (xb, ybot, za), (xb, ytop, za), (xa, ytop, za)])
+        L['c'].extend([KERB_C] * 4)
+        L['i'].extend((b, b + 1, b + 2, b, b + 2, b + 3))
+
+
+def main():
+    f, c = const(Y_WALK, PAVE)
+    grid('ground_pavement', X0, X1, Z_FOOT1, Z_TOWN, f, pave_c, 8.0)
+    f, c = const(Y_ROAD, ROAD_C)
+    grid('road_surface_coast', X0, X1, Z_ROAD1, Z_FOOT1, f, road_c, 8.0)
+    f, c = const(Y_WALK, PAVE)
+    grid('ground_pavement', X0, X1, Z_ESP1, Z_ROAD1, f, pave_c, 8.0)
+    grid('ground_pavement', X0, X1, Z_BOARD1, Z_ESP1, f, pave_c, 8.0)
+    grid('ground_sand', X0, X1, Z_SAND1, Z_BOARD1, sand_y, sand_c, 6.0)
+    f, c = const(Y_WATER, WATER_C)
+    grid('water_coast', X0, X1, Z_SAND1, Z_SAND1 + 240.0, f, lambda x, z: WATER_C, 20.0)
+
+    kerb_face('kerb_and_shoulder', Z_FOOT1, Y_WALK, Y_ROAD)
+    kerb_face('kerb_and_shoulder', Z_ROAD1, Y_WALK, Y_ROAD)
+    # the seam kerb: the town ground is at y 0.00, the coast footway at 0.15
+    kerb_face('kerb_and_shoulder', Z_TOWN, Y_WALK, 0.0)
+
+    # --- GLB -------------------------------------------------------------------------------
+    blob = bytearray()
+    views, accs, meshes, nodes = [], [], [], []
+    mat = len(meshes)
+    for name, L in LAYERS.items():
+        v = np.array(L['v'], dtype=np.float32)
+        c = np.array(L['c'], dtype=np.float32)
+        idx = np.array(L['i'], dtype=np.uint32)
+
+        def push(arr, target):
+            while len(blob) % 4:
+                blob.append(0)
+            off = len(blob)
+            blob.extend(arr.tobytes())
+            views.append({'buffer': 0, 'byteOffset': off, 'byteLength': arr.nbytes,
+                          'target': target})
+            return len(views) - 1
+
+        pv, cv, iv = push(v, 34962), push(c, 34962), push(idx, 34963)
+        a_pos = len(accs)
+        accs.append({'bufferView': pv, 'componentType': 5126, 'count': len(v), 'type': 'VEC3',
+                     'min': v.min(axis=0).tolist(), 'max': v.max(axis=0).tolist()})
+        a_col = len(accs)
+        accs.append({'bufferView': cv, 'componentType': 5126, 'count': len(c), 'type': 'VEC3'})
+        a_idx = len(accs)
+        accs.append({'bufferView': iv, 'componentType': 5125, 'count': len(idx), 'type': 'SCALAR'})
+        meshes.append({'name': name, 'primitives': [{
+            'attributes': {'POSITION': a_pos, 'COLOR_0': a_col}, 'indices': a_idx, 'material': 0}]})
+        nodes.append({'mesh': len(meshes) - 1, 'name': name})
+
+    js = {
+        'asset': {'version': '2.0', 'generator': 'coast_strip.py'},
+        'scene': 0,
+        'scenes': [{'nodes': list(range(len(nodes)))}],
+        'nodes': nodes,
+        'meshes': meshes,
+        'materials': [{'name': 'ground_vertex_colour',
+                       'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1],
+                                                'metallicFactor': 0.0, 'roughnessFactor': 0.92},
+                       'doubleSided': False}],
+        'accessors': accs,
+        'bufferViews': views,
+        'buffers': [{'byteLength': len(blob)}],
+    }
+    jsb = json.dumps(js, separators=(',', ':')).encode()
+    while len(jsb) % 4:
+        jsb += b' '
+    out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(jsb) + 8 + len(blob))
+    out += struct.pack('<II', len(jsb), 0x4E4F534A) + jsb
+    out += struct.pack('<II', len(blob), 0x004E4942) + bytes(blob)
+    open(OUT, 'wb').write(out)
+
+    tv = sum(len(L['v']) for L in LAYERS.values())
+    tt = sum(len(L['i']) // 3 for L in LAYERS.values())
+    for name, L in LAYERS.items():
+        print('  %-22s %7d verts %7d tris  y %.3f..%.3f  z %.1f..%.1f' % (
+            name, len(L['v']), len(L['i']) // 3,
+            min(p[1] for p in L['v']), max(p[1] for p in L['v']),
+            min(p[2] for p in L['v']), max(p[2] for p in L['v'])))
+    print('coast strip: %d verts, %d tris, %d bytes -> %s' % (tv, tt, len(out), OUT))
+
+
+if __name__ == '__main__':
+    main()
