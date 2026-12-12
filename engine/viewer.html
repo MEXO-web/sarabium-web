@@ -433,10 +433,12 @@ loader.load('../work/full_blockout.glb', (gltf) => {
       // upper-floor windows: the same asset-and-instance trick as the shopfronts. A surround
       // standing proud of the wall and a dark pane recessed behind it, in a grid over the bays.
       // Two instanced meshes, so the whole frontage is two draw calls.
-      const NW = 2, NS = 3, WZ0 = 4.20, WST = 3.60;
-      const paneGeo  = new THREE.BoxGeometry(0.14, 1.10, 1.45);
-      const frameGeo = new THREE.BoxGeometry(0.12, 1.36, 1.72);
-      const paneMat  = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.040, 0.050, 0.062), roughness: 0.30, metalness: 0.0 });
+      const NW = 1, NS = 3, WZ0 = 4.20, WST = 3.60;
+      const paneGeo  = new THREE.BoxGeometry(0.14, 0.92, 1.40);
+      const frameGeo = new THREE.BoxGeometry(0.12, 1.14, 1.62);
+      // glass outdoors reflects the sky: a dark blue-grey, lighter than the shadowed room behind it,
+      // not a black hole against a bright wall.
+      const paneMat  = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.185, 0.225, 0.270), roughness: 0.16, metalness: 0.0 });
       const frameMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.640, 0.620, 0.575), roughness: 0.93, metalness: 0.0 });
       const nWin = SN * NW * NS;
       const iP = new THREE.InstancedMesh(paneGeo, paneMat, nWin);
