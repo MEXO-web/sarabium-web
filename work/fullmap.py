@@ -245,11 +245,11 @@ flatgrid(SAND_X1, HALF, -HALF, HALF, -0.02, G0, 50.0, 1.0, True)   # 20 mm under
 # sand is not one flat brown: the strip within ~4 m of the waterline is soaked and darker,
 # the dry sand behind it is lighter, and every quad carries a tone jitter so the beach has
 # grain instead of a single fill. The wet band alone does more for it than anything else.
-nsl = int(2 * HALF / 2.5)
+nsl = int(2 * HALF / 1.25)
 _rng = random.Random(20261212)
 for i in range(nsl):
     ya = -HALF + 2 * HALF * i / nsl; yb = -HALF + 2 * HALF * (i + 1) / nsl
-    nx_ = 5
+    nx_ = 20
     for k in range(nx_):
         xa = SAND_X0 + SAND_RUN * k / nx_; xb = SAND_X0 + SAND_RUN * (k + 1) / nx_
         xm = 0.5 * (xa + xb); d_wet = xm - SAND_X0
@@ -259,7 +259,8 @@ for i in range(nsl):
         else:
             t = min(1.0, (d_wet - 4.0) / 12.0)         # dry sand lightens inland
             base = (G5[0] * (1 + 0.07 * t), G5[1] * (1 + 0.07 * t), G5[2] * (1 + 0.06 * t))
-        j = _rng.uniform(-0.022, 0.022)
+        j = _rng.uniform(-0.010, 0.010)   # grain, not tiles: amplitude small enough that a
+                                          # quad edge cannot be read as a square of colour
         cc = (max(0.0, base[0] + j), max(0.0, base[1] + j), max(0.0, base[2] + j * 0.8))
         def _sz(x):   # same section as sand_z(), inlined because that helper is defined lower down
             return SAND_TOP + (SEA_Z - SAND_TOP) * (SAND_X1 - x) / SAND_RUN

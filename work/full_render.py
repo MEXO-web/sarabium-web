@@ -53,6 +53,11 @@ _FOGC = np.array([0.72, 0.76, 0.82])
 _ZEN = np.array([0.16, 0.33, 0.62], np.float32)
 _HOR = np.array([0.58, 0.66, 0.76], np.float32)
 _DEEP = np.array([0.075, 0.190, 0.235])
+# direction x, direction y, wavelength m, amplitude m, phase
+_WAVES = ((0.94, 0.34, 9.0, 0.030, 0.0),
+          (-0.42, 0.91, 5.2, 0.018, 1.7),
+          (0.62, -0.78, 3.1, 0.011, 4.1),
+          (0.15, 0.99, 1.7, 0.006, 2.3))
 _ABS = np.array([0.42, 0.09, 0.07])          # per metre, red absorbed first
 WATER_COL = (0.120, 0.290, 0.430)
 
@@ -149,8 +154,18 @@ def _tri_water(sx, sy, zc, Pw, sh):
     wy = (lam1 * Pw[0][1] + lam2 * Pw[1][1] + lam3 * Pw[2][1])[mm]
     Dx = _D[y0:y1 + 1, x0:x1 + 1, 0][mm]; Dy = _D[y0:y1 + 1, x0:x1 + 1, 1][mm]
     Dz = _D[y0:y1 + 1, x0:x1 + 1, 2][mm]
-    # wave normal, small amplitude: enough to break the specular into a glint path
-    nx = 0.018 * np.sin(wx * 0.55 + wy * 0.25); ny = 0.018 * np.cos(wy * 0.65 - wx * 0.18)
+    # wave normal: FOUR trains running in different directions at incommensurate
+    # wavelengths. A single offshore-running wave makes the surface a function of distance
+    # from the shore only, which renders as evenly spaced parallel ribs - corrugated metal,
+    # not water. Each train contributes a slope (A*k) along its own direction, and the sum
+    # tilts the normal instead of stepping the height, so the glint breaks up along the
+    # shore as well as out from it.
+    nx = np.zeros_like(wx); ny = np.zeros_like(wy)
+    for _dx, _dy, _lam, _amp, _ph in _WAVES:
+        _k = 6.283185307179586 / _lam
+        _sn = np.sin(_k * (_dx * wx + _dy * wy) + _ph)
+        nx = nx - _amp * _k * _dx * _sn
+        ny = ny - _amp * _k * _dy * _sn
     nz = np.ones_like(nx)
     ln = np.sqrt(nx * nx + ny * ny + nz * nz)
     nx, ny, nz = nx / ln, ny / ln, nz / ln
