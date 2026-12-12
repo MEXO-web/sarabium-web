@@ -30,7 +30,7 @@ ROAD_MAIN = 21.0; LANE_W = 3.5; PARK_W = 2.5; MEDIAN_W = 2.0
 ROAD_CROSS = 14.0; ROAD_CROSS2 = 13.0
 PAVE_MAIN = 4.0; PAVE_SHOP = 3.0
 KERB = 0.15
-BOARDWALK = 5.0; SAND_RUN = 45.0; SEA_Z = -2.00
+BOARDWALK = 5.0; SAND_RUN = 25.0; SEA_Z = -0.05; SAND_TOP = 0.35
 FLOOR_F = 4.0; FLOOR_B = 3.5
 DOOR_H = 2.2; DOOR_W = 1.0
 BAND_H = 0.10; BAND_P = 0.03
@@ -230,12 +230,13 @@ def flatgrid(x0, x1, y0, y1, z, col, step=40.0, a=1.0):
 
 # --- ground, sea, sand, boardwalk -------------------------------------------
 # land: one quad from the sand top east to the box edge
-flatgrid(SAND_X1, HALF, -HALF, HALF, 0.0, G0, 50.0)
+flatgrid(SAND_X1, HALF, -HALF, HALF, -0.02, G0, 50.0)   # 20 mm under the asphalt so the
+                                                          # ground never fights a road
 # sand slope: SEA_Z at the waterline up to kerb level at the boardwalk
-nsl = int(2 * HALF / 6.0)
+nsl = int(2 * HALF / 5.0)
 for i in range(nsl):
     ya = -HALF + 2 * HALF * i / nsl; yb = -HALF + 2 * HALF * (i + 1) / nsl
-    quad((SAND_X0, ya, SEA_Z), (SAND_X1, ya, KERB), (SAND_X1, yb, KERB), (SAND_X0, yb, SEA_Z), G5)
+    quad((SAND_X0, ya, SEA_Z), (SAND_X1, ya, SAND_TOP), (SAND_X1, yb, SAND_TOP), (SAND_X0, yb, SEA_Z), G5)
 quad((SAND_X0, -HALF, SEA_Z), (SAND_X0, HALF, SEA_Z), (SAND_X0, HALF, SEA_Z), (SAND_X0, -HALF, SEA_Z), G5)
 # sea floor west of the waterline
 flatgrid(-HALF, SAND_X0, -HALF, HALF, SEA_Z, G5, 60.0)
@@ -280,7 +281,7 @@ for n, (h, wdt, pave, a, b, wi) in enumerate(segs):
     u = d / L; nx, ny = -u[1], u[0]
     hw = wdt / 2
     za = 0.0
-    zk = KERB + 1e-4 * (n % 5)          # keeps coplanar pavement strips from fighting
+    zk = KERB + 2e-3 * (n % 5)          # keeps coplanar pavement strips from fighting
     # carriageway
     quad((a[0] - nx * hw, a[1] - ny * hw, za), (b[0] - nx * hw, b[1] - ny * hw, za),
          (b[0] + nx * hw, b[1] + ny * hw, za), (a[0] + nx * hw, a[1] + ny * hw, za), G1)
@@ -295,14 +296,19 @@ for n, (h, wdt, pave, a, b, wi) in enumerate(segs):
 rng = random.Random(20261212)
 shops = 0; bands = 0; roofs = 0; rejected = 0; doors = 0
 R_ = {'front': 0, 'road': 0, 'box': 0}
+fillers = 0
 CLEAR = 5.0
 
 
-def shop_box(fx, fy, ux, uy, w, depth, nf):
+def shop_box(fx, fy, ux, uy, w, depth, nf, sgn=1):
     """One shopfront: frontage from (fx,fy) along u for w, depth away from the road,
-    party wall to party wall, with the storey bands and a door."""
+    party wall to party wall, with the storey bands and a door.
+
+    sgn is which side of the street this frontage is on. The depth must extrude away from
+    the carriageway on that side; using one normal for both sides puts half of every
+    street's buildings in the road, which is the bug that blocked the mid-city frame."""
     global shops, bands, roofs, doors
-    nx, ny = -uy, ux
+    nx, ny = -uy * sgn, ux * sgn
     px, py = fx + nx * depth, fy + ny * depth
     h = nf * FLOOR_F
     q = [(fx, fy), (fx + ux * w, fy + uy * w), (px + ux * w, py + uy * w), (px, py)]
@@ -392,11 +398,33 @@ for si, (h, wdt, pave, a, b, wi) in enumerate(segs):
                 break
             if not placed:
                 rejected += 1
+                # filler: a bounded infill in the gap, shallower and lower than a shop so
+                # the wall keeps stepping instead of turning into a flat ribbon
+                mid = (fx + u[0] * w / 2, fy + u[1] * w / 2)
+                if w >= 3.0 and road_margin(mid, skip=si, skip_way=wi) > 0.2:
+                    fd = min(6.0, 3.5 + 0.35 * w)
+                    c2 = [(fx, fy), (fx + u[0] * w, fy + u[1] * w),
+                          (fx + u[0] * w + nx * fd * sgn, fy + u[1] * w + ny * fd * sgn),
+                          (fx + nx * fd * sgn, fy + ny * fd * sgn)]
+                    bb2 = (min(c[0] for c in c2), min(c[1] for c in c2),
+                           max(c[0] for c in c2), max(c[1] for c in c2))
+                    if min(c[0] for c in c2) > FRONT_X + 0.3 and not box_hits(bb2):
+                        add_shop(bb2)
+                        fh = rng.choice([2, 2, 3]) * FLOOR_F
+                        # oriented, not axis-aligned: the AABB of a rotated gap filler
+                        # bulges into the street on a diagonal road
+                        for i in range(4):
+                            x0, y0 = c2[i]; x1, y1 = c2[(i + 1) % 4]
+                            quad((x0, y0, 0.0), (x1, y1, 0.0), (x1, y1, fh), (x0, y0, fh), G3)
+                        quad((c2[0][0], c2[0][1], fh), (c2[1][0], c2[1][1], fh),
+                             (c2[2][0], c2[2][1], fh), (c2[3][0], c2[3][1], fh), G3)
+                        BLOCK_BB.append(bb2 + (fh,))
+                        fillers += 1
                 t += w
                 continue
             add_shop(bb)
             nf = rng.choice([3, 4, 4, 5, 5, 3])
-            shop_box(fx, fy, u[0], u[1], w, depth, nf)
+            shop_box(fx, fy, u[0], u[1], w, depth, nf, sgn)
             BLOCK_BB.append(bb + (nf * FLOOR_F,))
             t += w
 
@@ -426,6 +454,7 @@ while ys < HALF - 8.0:
 print("coast frontage built to y %.0f" % ys)
 
 print("reject reasons", R_)
+print("fillers: %d" % fillers)
 print("street wall: %d shopfronts, %d storey bands, %d stepped roofs, %d doors, %d rejected" % (
     shops, bands, roofs, doors, rejected))
 
@@ -524,10 +553,14 @@ while x < HALF - 4.0:
         i = int((x + HALF) / GC); j = int((y + HALF) / GC)
         if x > FRONT_X + 7.0 and not corr[j, i]:
             edge = corr[max(0, j - 3):j + 4, max(0, i - 3):i + 4].any()
-            bw = 12.0
-            bb = (x - bw / 2, y - bw / 2, x + bw / 2, y + bw / 2)
-            if not box_hits(bb):
-                hgt = rng.choice([4, 5, 6]) * FLOOR_B if edge else rng.choice([2, 3, 3]) * FLOOR_B
+            bw = rng.uniform(7.0, 14.0)
+            jx = x + rng.uniform(-3.0, 3.0); jy = y + rng.uniform(-3.0, 3.0)
+            bb = (jx - bw / 2, jy - bw / 2, jx + bw / 2, jy + bw / 2)
+            ii0 = max(0, int((bb[0] + HALF) / GC)); ii1 = min(GN - 1, int((bb[2] + HALF) / GC))
+            jj0 = max(0, int((bb[1] + HALF) / GC)); jj1 = min(GN - 1, int((bb[3] + HALF) / GC))
+            okc = not corr[jj0:jj1 + 1, ii0:ii1 + 1].any()
+            if okc and not box_hits(bb):
+                hgt = (rng.choice([3, 4, 5, 6]) if edge else rng.choice([1, 2, 2, 3, 4])) * FLOOR_B
                 add_shop(bb)
                 box(bb[0], bb[2], bb[1], bb[3], 0.0, hgt, G3)
                 BLOCK_BB.append(bb + (hgt,))
@@ -538,7 +571,7 @@ print("block interiors: %d boxes" % filled)
 
 # --- beach object massing along the authored shore --------------------------
 def sand_z(x):
-    return KERB + (SEA_Z - KERB) * (SAND_X1 - x) / SAND_RUN
+    return SAND_TOP + (SEA_Z - SAND_TOP) * (SAND_X1 - x) / SAND_RUN
 
 
 def lifeguard(cx, cy):

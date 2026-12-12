@@ -52,35 +52,32 @@ zb = np.full((H, W), 1e9, np.float32)
 n = 0
 
 
-def draw(P, c, a, sh):
+def _tri(sx, sy, zc, c, a, sh, lam):
+    """Rasterise one already-projected triangle."""
     global n
-    cam = P - eye
-    zc = cam @ fwd
-    if (zc < 0.5).any(): return
-    zc = np.maximum(zc, 0.5)
-    sx = (cam @ right) / zc * fl + W * 0.5
-    sy = H * 0.5 - (cam @ up) / zc * fl
     x0 = max(0, int(np.floor(sx.min()))); x1 = min(W - 1, int(np.ceil(sx.max())))
     y0 = max(0, int(np.floor(sy.min()))); y1 = min(H - 1, int(np.ceil(sy.max())))
-    if x1 < x0 or y1 < y0: return
-    if (x1 - x0 + 1) * (y1 - y0 + 1) > 900000: return
-    nv = np.cross(P[1] - P[0], P[2] - P[0]); ln = np.linalg.norm(nv)
-    if ln < 1e-12: return
-    lam = abs(float((nv / ln) @ L))
+    if x1 < x0 or y1 < y0:
+        return
+    if (x1 - x0 + 1) * (y1 - y0 + 1) > 900000:
+        return
     shade = _AMB + _SUNC * lam * sh
     X, Y = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
     d = (sy[1] - sy[2]) * (sx[0] - sx[2]) + (sx[2] - sx[1]) * (sy[0] - sy[2])
-    if abs(d) < 1e-9: return
+    if abs(d) < 1e-9:
+        return
     w1 = ((sy[1] - sy[2]) * (X - sx[2]) + (sx[2] - sx[1]) * (Y - sy[2])) / d
     w2 = ((sy[2] - sy[0]) * (X - sx[2]) + (sx[0] - sx[2]) * (Y - sy[2])) / d
     w3 = 1.0 - w1 - w2
     m = (w1 >= -1e-5) & (w2 >= -1e-5) & (w3 >= -1e-5)
-    if not m.any(): return
+    if not m.any():
+        return
     _iz = w1 / zc[0] + w2 / zc[1] + w3 / zc[2]
     z = 1.0 / np.maximum(_iz, 1e-9)
     sub = zb[y0:y1 + 1, x0:x1 + 1]
     mm = m & (z < sub)
-    if not mm.any(): return
+    if not mm.any():
+        return
     _fz = np.clip((z[mm] - FOG_NEAR) / (FOG_FAR - FOG_NEAR), 0.0, 1.0)
     base = aces(np.asarray(c, float) * shade * EXPO)
     col = base[None, :] * (1.0 - _fz)[:, None] + _FOGC[None, :] * _fz[:, None]
@@ -92,6 +89,40 @@ def draw(P, c, a, sh):
     img[y0:y1 + 1, x0:x1 + 1] = blk
     sub[mm] = z[mm]
     n += 1
+
+
+def draw(P, c, a, sh):
+    cam = P - eye
+    zc = cam @ fwd
+    nv = np.cross(P[1] - P[0], P[2] - P[0]); ln = np.linalg.norm(nv)
+    if ln < 1e-12:
+        return
+    lam = abs(float((nv / ln) @ L))
+    if (zc >= 0.5).all():
+        polys = [cam]
+    elif (zc < 0.5).all():
+        return
+    else:
+        # near-plane clip: dropping the triangle leaves a hole in the foreground, and
+        # clamping the vertex smears it across the frame
+        out = []
+        for i in range(3):
+            j = (i + 1) % 3
+            if zc[i] >= 0.5:
+                out.append(cam[i])
+            if (zc[i] >= 0.5) != (zc[j] >= 0.5):
+                t = (0.5 - zc[i]) / (zc[j] - zc[i])
+                out.append(cam[i] + (cam[j] - cam[i]) * t)
+        if len(out) < 3:
+            return
+        polys = [np.array(out)]
+    for poly in polys:
+        z = poly @ fwd
+        sx = (poly @ right) / z * fl + W * 0.5
+        sy = H * 0.5 - (poly @ up) / z * fl
+        for k in range(1, len(poly) - 1):
+            _tri(np.array([sx[0], sx[k], sx[k + 1]]), np.array([sy[0], sy[k], sy[k + 1]]),
+                 np.array([z[0], z[k], z[k + 1]]), c, a, sh, lam)
 
 
 for i, e in enumerate(T[0]):
