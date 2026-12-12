@@ -49,6 +49,7 @@ G2 = (0.331, 0.254, 0.133)     # pavement mr_pav #9c8a66, boardwalk, median
 KERB_COL = (0.331, 0.290, 0.232)  # kerb mr_kerb #9c9385 (KERB itself is the kerb HEIGHT)
 G3 = (0.390, 0.256, 0.153)     # building mass = mean of the five facades until buildings
                                # pick a facade per building
+ROOF = (0.235, 0.225, 0.215)   # roof / floor slab: tar, not a facade
 G4 = (0.190, 0.190, 0.195)     # door opening
 G5 = (0.694, 0.554, 0.325)     # sand: light warm tan, MY estimate (#d9c49a converted);
                                # no measured sand value exists yet
@@ -804,6 +805,31 @@ def write_glb(path, P, N, C, ALPHA):
     open(path, 'wb').write(out)
     return len(out), len(Vp), sum(len(g[3]) for g in groups)
 
+
+# --- per-building facade colour ------------------------------------------------
+# The five measured facades were in the build but every building took their mean, which is
+# exactly what "faded" looks like from a distance. Pick a facade per building from a hash of
+# the building's position in 20 m cells: adjacent buildings differ, and a building that
+# spans two cells reads as two tones only at close range.
+_fac_n = len(FACADES)
+_nf = 0
+for _i, _v in enumerate(V):
+    if _v[3] is G3 or _v[3] == G3:
+        _cx = (_v[0][0] + _v[1][0] + _v[2][0]) / 3.0
+        _cy = (_v[0][1] + _v[1][1] + _v[2][1]) / 3.0
+        # roof or floor: leave it off the facade palette. A roof is tar, not a facade, and
+        # colouring roofs from the facade palette turns the aerial into confetti.
+        _ux, _uy, _uz = _v[1][0] - _v[0][0], _v[1][1] - _v[0][1], _v[1][2] - _v[0][2]
+        _wx, _wy, _wz = _v[2][0] - _v[0][0], _v[2][1] - _v[0][1], _v[2][2] - _v[0][2]
+        _nz = _ux * _wy - _uy * _wx
+        _nl = math.sqrt((_uy * _wz - _uz * _wy) ** 2 + (_uz * _wx - _ux * _wz) ** 2 + _nz * _nz) or 1.0
+        if abs(_nz) / _nl > 0.7:
+            V[_i] = (_v[0], _v[1], _v[2], ROOF)
+        else:
+            _h = (int(_cx // 20.0) * 73856093) ^ (int(_cy // 20.0) * 19349663)
+            V[_i] = (_v[0], _v[1], _v[2], FACADES[abs(_h) % _fac_n])
+        _nf += 1
+print("facade colour: %d triangles across %d facades" % (_nf, _fac_n))
 
 Nrm = nrm
 sz, nv, nt = write_glb(D + 'work/full_blockout.glb', P, Nrm, [v[3] for v in V], ALPHA)

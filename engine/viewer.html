@@ -54,7 +54,7 @@ camera.position.copy(EYE);
 camera.lookAt(TGT);
 
 // --- lighting: one directional sun plus sky ambient (GTA V graphics study) ---
-const sun = new THREE.DirectionalLight(0xfff4e0, 3.1);
+const sun = new THREE.DirectionalLight(0xfff4e0, 2.4);
 sun.position.copy(SUNDIR).multiplyScalar(600).add(TGT);
 sun.target.position.copy(TGT);
 sun.castShadow = true;
@@ -64,7 +64,7 @@ sc.near = 1; sc.far = 2600; sc.left = -260; sc.right = 260; sc.top = 260; sc.bot
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.25;
 scene.add(sun, sun.target);
-const hemi = new THREE.HemisphereLight(0xa9c4e8, 0x6d6455, 1.05);
+const hemi = new THREE.HemisphereLight(0xa9c4e8, 0x6d6455, 3.4);
 scene.add(hemi);
 
 // --- sky: gradient + sun glow + a scattered cloud layer ---------------------
@@ -82,7 +82,7 @@ const skyMat = new THREE.ShaderMaterial({
   fragmentShader: `
     varying vec3 vDir;
     uniform vec3 uSun, uSunCol, uHor, uZen;
-    float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+    float h21(vec2 p){ p = fract(p*0.3183099 + vec2(0.1,0.2)); p *= 17.0; return fract(p.x*p.y*(p.x+p.y)); }
     float vn(vec2 p){
       vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
       return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
@@ -109,7 +109,7 @@ const skyMat = new THREE.ShaderMaterial({
         float dens = smoothstep(0.50, 0.62, nn);
         // lit rim where the cloud is thin and faces the sun
         float rim = smoothstep(0.50, 0.545, nn) * (1.0 - smoothstep(0.56, 0.66, nn));
-        dens *= clamp((d.z-0.04)/0.16, 0.0, 1.0) * 0.95;
+        dens *= clamp((d.z-0.04)/0.16, 0.0, 1.0) * 0.72;
         // lit edge on the sun side: brighten where the cloud is between us and the sun
         float lit = pow(clamp(cosang*0.5+0.5, 0.0, 1.0), 2.2);
         vec3 cc = mix(vec3(0.60,0.64,0.72), vec3(1.05,1.01,0.95), 0.25 + 0.75*lit);
@@ -131,17 +131,31 @@ function sandify(mat, base) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vWp;
-        float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
-        float vn(vec2 p){
-          vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
-          return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
+    float h21(vec2 p){ p = fract(p*0.3183099 + vec2(0.1,0.2)); p *= 17.0; return fract(p.x*p.y*(p.x+p.y)); }
+    float vn(vec2 p){
+      vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+      return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
+    }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        {
+          float d2 = clamp((vWp.x - (${COAST_X.toFixed(1)})) / 7.0, 0.0, 1.0);
+          roughnessFactor = mix(0.55, roughnessFactor, smoothstep(0.80, 1.0, d2));
         }`)
       .replace('#include <dithering_fragment>', `
         {
-          float g = (vn(vWp.xy*0.55) - 0.5)*0.15 + (vn(vWp.xy*2.6) - 0.5)*0.07
-                  + (vn(vWp.xy*11.0) - 0.5)*0.04;
+          // triplanar-free but distance independent: every octave is world-space metres, so a
+          // metre of sand is the same metre at 2 m and at 200 m. The dune octave at 22 m gives
+          // the surface shape at scale instead of only noise on a plane.
+          float dune = vn(vWp.xy*0.045) - 0.5;
+          float g = dune*0.16
+                  + (vn(vWp.xy*0.34) - 0.5)*0.10
+                  + (vn(vWp.xy*1.60) - 0.5)*0.06
+                  + (vn(vWp.xy*6.50) - 0.5)*0.055
+                  + (vn(vWp.xy*21.0) - 0.5)*0.040;
           float d = clamp((vWp.x - (${COAST_X.toFixed(1)})) / 7.0, 0.0, 1.0);
-          float wet = 1.0 - 0.22*pow(1.0-d, 1.6);
+          // crisper wet edge: dry sand starts within a metre of the 7 m line
+          float w = smoothstep(0.86, 1.0, d);
+          float wet = mix(0.78, 1.0, w);
           float dry = 1.0 + 0.07*clamp(((vWp.x - (${COAST_X.toFixed(1)})) - 4.0)/12.0, 0.0, 1.0);
           gl_FragColor.rgb *= clamp((1.0 + g)*wet*dry, 0.30, 2.0);
         }
