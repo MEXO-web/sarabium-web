@@ -38,14 +38,14 @@ COAST_X = float(os.environ.get('COAST_X', -650.0))   # waterline, sea to the wes
 HALF = 1500.0
 RES = float(os.environ.get('SH_RES', 2.0))
 
-G1 = (0.355, 0.355, 0.360)   # asphalt
-G2 = (0.445, 0.438, 0.425)   # pavement, boardwalk, kerb, median
-G3 = (0.465, 0.452, 0.435)   # building mass
+G1 = (0.255, 0.257, 0.264)   # asphalt, GTA V dark with tone variation
+G2 = (0.395, 0.385, 0.365)   # pavement, boardwalk, kerb, median
+G3 = (0.455, 0.438, 0.415)   # building mass
 G4 = (0.190, 0.190, 0.195)   # door opening
-G5 = (0.520, 0.490, 0.420)   # sand
+G5 = (0.520, 0.478, 0.370)   # sand, warm
 G6 = (0.230, 0.250, 0.310)   # car
 G7 = (0.700, 0.680, 0.620)   # mannequin
-G0 = (0.400, 0.398, 0.392)   # block interior ground
+G0 = (0.300, 0.296, 0.286)   # block interior ground
 G8 = (0.330, 0.322, 0.312)   # floor reveal band: same grey family, a shade darker so it
                              # reads as a line at any angle, no material
 WATER = (0.120, 0.290, 0.430)
@@ -217,7 +217,16 @@ def add_shop(bb):
             shop_grid.setdefault((i, j), []).append(bb)
 
 
-def flatgrid(x0, x1, y0, y1, z, col, step=40.0, a=1.0):
+rng = random.Random(20261212)
+
+
+def jit(col, amt=0.13):
+    """Per-tile tone variation: GTA V asphalt is never one flat grey."""
+    k = 1.0 + rng.uniform(-amt, amt)
+    return (col[0] * k, col[1] * k, col[2] * k)
+
+
+def flatgrid(x0, x1, y0, y1, z, col, step=40.0, a=1.0, jitg=False):
     """Tiled so no single quad covers the whole frame: the renderer drops triangles whose
     screen bounding box is huge, which is what made the first full-scale frames empty."""
     nx = max(1, int(round((x1 - x0) / step))); ny = max(1, int(round((y1 - y0) / step)))
@@ -225,12 +234,12 @@ def flatgrid(x0, x1, y0, y1, z, col, step=40.0, a=1.0):
         xa = x0 + (x1 - x0) * i / nx; xb = x0 + (x1 - x0) * (i + 1) / nx
         for j in range(ny):
             ya = y0 + (y1 - y0) * j / ny; yb = y0 + (y1 - y0) * (j + 1) / ny
-            quad((xa, ya, z), (xb, ya, z), (xb, yb, z), (xa, yb, z), col, a)
+            quad((xa, ya, z), (xb, ya, z), (xb, yb, z), (xa, yb, z), jit(col) if jitg else col, a)
 
 
 # --- ground, sea, sand, boardwalk -------------------------------------------
 # land: one quad from the sand top east to the box edge
-flatgrid(SAND_X1, HALF, -HALF, HALF, -0.02, G0, 50.0)   # 20 mm under the asphalt so the
+flatgrid(SAND_X1, HALF, -HALF, HALF, -0.02, G0, 50.0, 1.0, True)   # 20 mm under the asphalt so the
                                                           # ground never fights a road
 # sand slope: SEA_Z at the waterline up to kerb level at the boardwalk
 nsl = int(2 * HALF / 5.0)
@@ -239,14 +248,26 @@ for i in range(nsl):
     quad((SAND_X0, ya, SEA_Z), (SAND_X1, ya, SAND_TOP), (SAND_X1, yb, SAND_TOP), (SAND_X0, yb, SEA_Z), G5)
 quad((SAND_X0, -HALF, SEA_Z), (SAND_X0, HALF, SEA_Z), (SAND_X0, HALF, SEA_Z), (SAND_X0, -HALF, SEA_Z), G5)
 # sea floor west of the waterline
-flatgrid(-HALF, SAND_X0, -HALF, HALF, SEA_Z, G5, 60.0)
+# seabed: the sand continues under the water and falls away, so the shallows show sand
+# through the surface and the water reads as clear rather than as a blue sheet
+BED_X1 = SAND_X0
+BED_X0 = SAND_X0 - 80.0
+BED_Z = -3.0
+for i in range(int(2 * HALF / 10.0)):
+    ya = -HALF + 2 * HALF * i / int(2 * HALF / 10.0); yb = -HALF + 2 * HALF * (i + 1) / int(2 * HALF / 10.0)
+    for k in range(4):
+        xa = BED_X0 + (BED_X1 - BED_X0) * k / 4; xb = BED_X0 + (BED_X1 - BED_X0) * (k + 1) / 4
+        za = BED_Z + (SEA_Z - BED_Z) * k / 4; zb = BED_Z + (SEA_Z - BED_Z) * (k + 1) / 4
+        quad((xa, ya, za), (xb, ya, zb), (xb, yb, zb), (xa, yb, za), G5)
+flatgrid(-HALF, BED_X0, -HALF, HALF, BED_Z, G5, 15.0)  # 15 m: 795/15=53 and 3000/15=200 exact, so the
+# deep bed ends exactly on BED_X0 and never overshoots into the slope (overshoot = coplanar overlap = z-fight teeth)
 # boardwalk and beach-side pavement, continuous
-flatgrid(BW_X0, BW_X1, -HALF, HALF, KERB, G2, 40.0)
+flatgrid(BW_X0, BW_X1, -HALF, HALF, KERB, G2, 40.0, 1.0, True)
 flatgrid(PW_X0, PW_X1, -HALF, HALF, KERB, G2, 40.0)
 
 # --- coastal road: 21.0 m with a reserved median, broken at each junction ----
-flatgrid(RM_X0, RM_X1, -HALF, HALF, 0.0, G1, 30.0)
-flatgrid(PE_X0, PE_X1, -HALF, HALF, KERB, G2, 40.0)
+flatgrid(RM_X0, RM_X1, -HALF, HALF, 0.0, G1, 15.0, 1.0, True)
+flatgrid(PE_X0, PE_X1, -HALF, HALF, KERB, G2, 40.0, 1.0, True)
 for xk in (RM_X0, RM_X1):
     for i in range(int(2 * HALF / 40.0)):
         ya = -HALF + 2 * HALF * i / int(2 * HALF / 40.0); yb = -HALF + 2 * HALF * (i + 1) / int(2 * HALF / 40.0)
@@ -284,7 +305,7 @@ for n, (h, wdt, pave, a, b, wi) in enumerate(segs):
     zk = KERB + 2e-3 * (n % 5)          # keeps coplanar pavement strips from fighting
     # carriageway
     quad((a[0] - nx * hw, a[1] - ny * hw, za), (b[0] - nx * hw, b[1] - ny * hw, za),
-         (b[0] + nx * hw, b[1] + ny * hw, za), (a[0] + nx * hw, a[1] + ny * hw, za), G1)
+         (b[0] + nx * hw, b[1] + ny * hw, za), (a[0] + nx * hw, a[1] + ny * hw, za), jit(G1))
     for s in (-1, 1):
         o0 = s * hw; o1 = s * (hw + pave)
         quad((a[0] + nx * o0, a[1] + ny * o0, zk), (b[0] + nx * o0, b[1] + ny * o0, zk),
@@ -632,7 +653,7 @@ box(mx_ - 0.21, mx_ + 0.21, my_ - 0.13, my_ + 0.13, KERB, KERB + 1.50, G7)
 box(mx_ - 0.10, mx_ + 0.10, my_ - 0.10, my_ + 0.10, KERB + 1.56, KERB + MAN, G7)
 
 # --- water plane, drawn last, translucent -----------------------------------
-flatgrid(-HALF, SAND_X0, -HALF, HALF, SEA_Z + 0.02, WATER, 120.0, 0.45)
+flatgrid(-HALF, SAND_X0, -HALF, HALF, SEA_Z + 0.02, WATER, 18.0, 0.45)
 
 T1 = time.time()
 ALPHA = np.array([v[4] for v in V], np.float32)
@@ -686,10 +707,18 @@ def write_glb(path, P, N, C, ALPHA):
     Vp = (uniq / 100.0).astype(np.float32)
     Vn = np.zeros_like(Vp)
     idx_all = inv.reshape(-1, 3).astype(np.uint32)
-    ckey = [tuple(round(c, 3) for c in col) for col in COLS]
-    cidx = np.array([ckey.index(tuple(round(c, 3) for c in t[3])) for t in V], np.int32)
+    # material list from the colours actually present in the build, not from the
+    # fixed palette: the ground tone variation adds colours the palette does not list,
+    # and a fixed list fails the export for the mesh that uses them.
+    seen = {}
+    for t in V:
+        seen.setdefault(tuple(round(c, 3) for c in t[3]), len(seen))
+    COLS_used = [None] * len(seen)
+    for c, gi in seen.items():
+        COLS_used[gi] = c
+    cidx = np.array([seen[tuple(round(c, 3) for c in t[3])] for t in V], np.int32)
     groups = []
-    for gi, col in enumerate(COLS):
+    for gi, col in enumerate(COLS_used):
         sel = np.where(cidx == gi)[0]
         if len(sel) == 0:
             continue

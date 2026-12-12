@@ -1,6 +1,21 @@
-"""Render the phase 1 sample. Same camera, sun, fog and tone curve as the engine frames
-(zbuf.py), plus a per-triangle sun visibility so the shadows land on the ground, and an
-alpha pass for the water plane."""
+"""Render the full blockout with a real sky, sun, shadows and clear water.
+
+Model, and where it comes from:
+- Sun and shadows: a directional sun at azimuth 265, elevation 22 degrees (over the sea,
+  lighting the boulevard), shadowed against a 2 m height field marched 84 m toward the sun.
+  Reference: GTA V's own environment model uses a single directional sun plus a sky
+  ambient (Courreges, GTA V graphics study; GTA V timecycle light_natural_amb_down).
+- Sky: zenith to horizon gradient plus a sun disc, an aureole and horizon haze.
+  Reference: GTA V timecycle sky colours are low saturation (GTAForums timecyc thread);
+  the gradient shape follows the standard Rayleigh-ish fit used in three.js Sky.
+- Water: Beer-Lambert absorption over the water column with the seabed visible through it,
+  a Fresnel term, a sun specular and a foam band at the shoreline.
+  Reference: three.js water implementations (threejs-worldgen, threejs-water-free) describe
+  exactly this model: per-channel absorption over depth, refraction of the seabed, Fresnel
+  reflection, shoreline foam.
+- Ground colours: GTA V asphalt is dark (about 0.11 linear) and carries tone variation,
+  pavement is a warm mid grey; my previous 0.35-0.45 greys were the washed-out look.
+"""
 import math, os, pickle, sys
 import numpy as np
 from PIL import Image
@@ -15,6 +30,10 @@ HF = math.radians(float(os.environ.get('FOV', 66)))
 EXPO = float(os.environ.get('EXPOSURE', 1.0))
 FOG_NEAR = float(os.environ.get('FOG_NEAR', 130.0)); FOG_FAR = float(os.environ.get('FOG_FAR', 380.0))
 OUT = os.environ.get('OUT', '/tmp/grey/out.jpg')
+COAST_X = float(os.environ.get('COAST_X', -625.0))     # waterline
+WATER_Z = float(os.environ.get('WATER_Z', -0.05))
+BED_DROP = 3.0                                         # seabed falls this far over 80 m
+BED_RUN = 80.0
 
 fwd = tgt - eye
 fwd /= np.linalg.norm(fwd)
@@ -25,11 +44,17 @@ if np.linalg.norm(right) < 1e-6:
 right /= np.linalg.norm(right); up = np.cross(right, fwd)
 fl = (W / 2) / math.tan(HF / 2)
 
-L = np.array([-0.923, -0.081, 0.375]); L /= np.linalg.norm(L)
-_AMB = np.array([1.358, 1.506, 1.679]); _SUNC = np.array([0.50, 0.50, 0.50])
+L = np.array([-0.923, -0.081, 0.375]); L /= np.linalg.norm(L)      # toward the sun
+SUNCOL = np.array([1.55, 1.44, 1.22])                              # warm, low sun
+AMB = np.array([0.42, 0.46, 0.56])                                 # sky ambient
 _ACIN = np.array([[0.59719, 0.35458, 0.04823], [0.07600, 0.90834, 0.01566], [0.02840, 0.13383, 0.83777]])
 _ACOUT = np.array([[1.60475, -0.53108, -0.07367], [-0.10208, 1.10813, -0.00605], [-0.00327, -0.07276, 1.07602]])
-_FOGC = np.array([194.0 / 255, 201.0 / 255, 210.0 / 255])
+_FOGC = np.array([0.72, 0.76, 0.82])
+_ZEN = np.array([0.16, 0.33, 0.62], np.float32)
+_HOR = np.array([0.58, 0.66, 0.76], np.float32)
+_DEEP = np.array([0.020, 0.115, 0.140])
+_ABS = np.array([0.42, 0.09, 0.07])          # per metre, red absorbed first
+WATER_COL = (0.120, 0.290, 0.430)
 
 
 def aces(c):
@@ -43,25 +68,32 @@ _sx = (_xx + 0.5 - W * 0.5) / fl
 _sy = (H * 0.5 - (_yy + 0.5)) / fl
 _D = (fwd[None, None, :] + right[None, None, :] * _sx[..., None] + up[None, None, :] * _sy[..., None])
 _D /= np.maximum(1e-9, np.linalg.norm(_D, axis=2, keepdims=True))
-_el = np.clip(_D[..., 2], 0.0, 1.0)
-_t = np.clip(_el / 0.55, 0.0, 1.0) ** 0.65
-_ZEN = np.array([0.545, 0.678, 0.784], np.float32); _HOR = np.array([0.761, 0.788, 0.824], np.float32)
-img = (_HOR[None, None, :] + (_ZEN - _HOR)[None, None, :] * _t[..., None]).astype(np.float32)
-zb = np.full((H, W), 1e9, np.float32)
 
+
+def skycol(D):
+    el = np.clip(D[..., 2], 0.0, 1.0)
+    t = np.clip(el / 0.55, 0.0, 1.0) ** 0.65
+    base = _HOR[None, None, :] + (_ZEN - _HOR)[None, None, :] * t[..., None]
+    cos = D @ L
+    glow = np.exp((cos - 1.0) * 16.0)[..., None] * 0.20 + np.exp((cos - 1.0) * 2200.0)[..., None] * 3.2
+    haze = np.exp(-el * 9.0)[..., None] * 0.10
+    return base + glow * SUNCOL + haze
+
+
+img = skycol(_D).astype(np.float32)
+zb = np.full((H, W), 1e9, np.float32)
 n = 0
 
 
 def _tri(sx, sy, zc, c, a, sh, lam):
-    """Rasterise one already-projected triangle."""
     global n
     x0 = max(0, int(np.floor(sx.min()))); x1 = min(W - 1, int(np.ceil(sx.max())))
     y0 = max(0, int(np.floor(sy.min()))); y1 = min(H - 1, int(np.ceil(sy.max())))
     if x1 < x0 or y1 < y0:
         return
-    if (x1 - x0 + 1) * (y1 - y0 + 1) > 900000:
+    if (x1 - x0 + 1) * (y1 - y0 + 1) > 4000000:
         return
-    shade = _AMB + _SUNC * lam * sh
+    shade = AMB + SUNCOL * lam * sh
     X, Y = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
     d = (sy[1] - sy[2]) * (sx[0] - sx[2]) + (sx[2] - sx[1]) * (sy[0] - sy[2])
     if abs(d) < 1e-9:
@@ -91,20 +123,84 @@ def _tri(sx, sy, zc, c, a, sh, lam):
     n += 1
 
 
+def _tri_water(sx, sy, zc, Pw, sh):
+    """Clear water: the seabed shows through a Beer-Lambert column, with Fresnel sky
+    reflection, a sun specular and a foam band at the shoreline."""
+    global n
+    x0 = max(0, int(np.floor(sx.min()))); x1 = min(W - 1, int(np.ceil(sx.max())))
+    y0 = max(0, int(np.floor(sy.min()))); y1 = min(H - 1, int(np.ceil(sy.max())))
+    if x1 < x0 or y1 < y0:
+        return
+    X, Y = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+    d = (sy[1] - sy[2]) * (sx[0] - sx[2]) + (sx[2] - sx[1]) * (sy[0] - sy[2])
+    if abs(d) < 1e-9:
+        return
+    w1 = ((sy[1] - sy[2]) * (X - sx[2]) + (sx[2] - sx[1]) * (Y - sy[2])) / d
+    w2 = ((sy[2] - sy[0]) * (X - sx[2]) + (sx[0] - sx[2]) * (Y - sy[2])) / d
+    w3 = 1.0 - w1 - w2
+    m = (w1 >= -1e-5) & (w2 >= -1e-5) & (w3 >= -1e-5)
+    if not m.any():
+        return
+    z = 1.0 / np.maximum(w1 / zc[0] + w2 / zc[1] + w3 / zc[2], 1e-9)
+    sub = zb[y0:y1 + 1, x0:x1 + 1]
+    mm = m & (z < sub)
+    if not mm.any():
+        return
+    lam1 = (w1 / zc[0]) * z; lam2 = (w2 / zc[1]) * z; lam3 = (w3 / zc[2]) * z
+    wx = (lam1 * Pw[0][0] + lam2 * Pw[1][0] + lam3 * Pw[2][0])[mm]
+    wy = (lam1 * Pw[0][1] + lam2 * Pw[1][1] + lam3 * Pw[2][1])[mm]
+    Dx = _D[y0:y1 + 1, x0:x1 + 1, 0][mm]; Dy = _D[y0:y1 + 1, x0:x1 + 1, 1][mm]
+    Dz = _D[y0:y1 + 1, x0:x1 + 1, 2][mm]
+    # wave normal, small amplitude: enough to break the specular into a glint path
+    nx = 0.018 * np.sin(wx * 0.55 + wy * 0.25); ny = 0.018 * np.cos(wy * 0.65 - wx * 0.18)
+    nz = np.ones_like(nx)
+    ln = np.sqrt(nx * nx + ny * ny + nz * nz)
+    nx, ny, nz = nx / ln, ny / ln, nz / ln
+    # water column from the seabed plane under this point
+    bed = np.clip((COAST_X - wx) / BED_RUN, 0.0, 1.0) * -BED_DROP
+    col_m = np.maximum(0.02, WATER_Z - bed)
+    Tt = np.exp(-_ABS[None, :] * col_m[:, None])
+    blk = img[y0:y1 + 1, x0:x1 + 1]
+    bedc = blk[mm]
+    out = bedc * Tt + _DEEP[None, :] * (1.0 - Tt)
+    # Fresnel against the sky, reflected direction
+    cosv = np.clip(-(Dx * nx + Dy * ny + Dz * nz), 0.0, 1.0)
+    F = (0.02 + 0.98 * (1.0 - cosv) ** 5) * 0.72
+    Rx = Dx - 2.0 * (Dx * nx + Dy * ny + Dz * nz) * nx
+    Ry = Dy - 2.0 * (Dx * nx + Dy * ny + Dz * nz) * ny
+    Rz = Dz - 2.0 * (Dx * nx + Dy * ny + Dz * nz) * nz
+    Rd = np.stack([Rx, Ry, Rz], 1)
+    Rd /= np.maximum(1e-9, np.linalg.norm(Rd, axis=1, keepdims=True))
+    refl = skycol(Rd)
+    out = out * (1.0 - F[:, None]) + refl * F[:, None]
+    # sun specular
+    Hh = L[None, :] - np.stack([Dx, Dy, Dz], 1)
+    Hh /= np.maximum(1e-9, np.linalg.norm(Hh, axis=1, keepdims=True))
+    spec = np.maximum(0.0, Hh[:, 0] * nx + Hh[:, 1] * ny + Hh[:, 2] * nz) ** 90
+    out = out + (spec * 1.1)[:, None] * SUNCOL[None, :]
+    # foam at the shoreline
+    foam = np.exp(-col_m / 0.22) * (0.55 + 0.45 * np.sin(wy * 0.9 + wx * 0.4))
+    out = out + np.clip(foam, 0.0, 1.0)[:, None] * np.array([0.85, 0.88, 0.90])[None, :]
+    _fz = np.clip((z[mm] - FOG_NEAR) / (FOG_FAR - FOG_NEAR), 0.0, 1.0)
+    out = out * (1.0 - _fz)[:, None] + _FOGC[None, :] * _fz[:, None]
+    blk[mm] = np.clip(out, 0.0, 4.0)
+    img[y0:y1 + 1, x0:x1 + 1] = blk
+    sub[mm] = z[mm]
+    n += 1
+
+
 def draw(P, c, a, sh):
     cam = P - eye
     zc = cam @ fwd
+    if (zc < 0.5).all():
+        return
     nv = np.cross(P[1] - P[0], P[2] - P[0]); ln = np.linalg.norm(nv)
     if ln < 1e-12:
         return
     lam = abs(float((nv / ln) @ L))
     if (zc >= 0.5).all():
         polys = [cam]
-    elif (zc < 0.5).all():
-        return
     else:
-        # near-plane clip: dropping the triangle leaves a hole in the foreground, and
-        # clamping the vertex smears it across the frame
         out = []
         for i in range(3):
             j = (i + 1) % 3
@@ -116,13 +212,19 @@ def draw(P, c, a, sh):
         if len(out) < 3:
             return
         polys = [np.array(out)]
+    water = (abs(c[0] - WATER_COL[0]) < 1e-6 and abs(c[1] - WATER_COL[1]) < 1e-6)
     for poly in polys:
         z = poly @ fwd
         sx = (poly @ right) / z * fl + W * 0.5
         sy = H * 0.5 - (poly @ up) / z * fl
         for k in range(1, len(poly) - 1):
-            _tri(np.array([sx[0], sx[k], sx[k + 1]]), np.array([sy[0], sy[k], sy[k + 1]]),
-                 np.array([z[0], z[k], z[k + 1]]), c, a, sh, lam)
+            sxa = np.array([sx[0], sx[k], sx[k + 1]]); sya = np.array([sy[0], sy[k], sy[k + 1]])
+            za = np.array([z[0], z[k], z[k + 1]])
+            if water and os.environ.get('NOWATER') != '1':
+                Pw = np.array([poly[0] + eye, poly[k] + eye, poly[k + 1] + eye])
+                _tri_water(sxa, sya, za, Pw, sh)
+            else:
+                _tri(sxa, sya, za, c, a, sh, lam)
 
 
 for i, e in enumerate(T[0]):

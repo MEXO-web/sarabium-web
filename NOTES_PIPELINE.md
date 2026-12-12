@@ -397,3 +397,41 @@ all, which crosses his no-detail rule; (b) the beach as its own phase between se
 and water/sky/lighting.
 
 Frames: s2_overview.jpg, s2_eye.jpg, s2_beach.jpg.
+
+## Phase list (agreed order)
+
+1. Full-scale blockout: 3 x 3 km, grey masses, no materials. CLOSED (accepted 02:01).
+2. Kit: road/sidewalk/kerb pieces as separate GLBs, piece reader, instancing, 200 m
+   14 m street with a T junction. (KIT_PLAN.md)
+3. Set dressing: shopfronts, doors as 0.15 m recesses, parasol cones, floor reveal band.
+4. Beach + coast frontage: sand slope +0.35 at the kerb to 0.00 at the waterline over
+   25 m, bed continuing below the waterline, boardwalk 5 m.
+5. Sky, sun, shadows, lighting, palette, clear water. (reordered ahead of 2 by the owner)
+6. Streamed chunks: 150,000 tris / 300 draw calls per chunk, instancing mandatory.
+
+## Bug: unsigned shop-depth normal (found 01:5x, phase 1)
+
+Symptom: shops were generated but the street wall read as a hollow shell - filler
+masses appeared inside blocks and the shop depth came out as a magnitude with no
+direction, so every shop was placed on whichever side of the frontage happened to
+be positive. It looked like a placement bug and was not: the depth value was never
+signed, so the generator could not tell front from back.
+Cause: the depth normal was stored as a length (unsigned), and the sign was
+reconstructed later from a position test that is ambiguous when a block has two
+frontages.
+Fix: carry the sign with the depth (signed normal) and never re-derive it downstream.
+Why it will recur: any parameter that means "how far, in which direction" must keep
+its direction through the whole pipeline; a magnitude plus a later guess is the bug.
+
+## Renderer lessons (lighting pass)
+
+- `NOWATER=1` does NOT remove water: it routes the water triangles to the generic
+  path, so they are still drawn (blended at 0.45 alpha). A diagnostic flag that
+  changes the path instead of removing the geometry lies about what you are looking
+  at. Remove the geometry from the build, or skip the draw, before concluding.
+- The rasteriser's screen-bbox guard silently drops any triangle whose projected
+  bounding box exceeds the threshold. Near ground/water triangles are exactly the
+  ones that exceed it, so a missing near surface is a guard hit, not missing geometry.
+  Check the drawn-triangle count against the build count before diagnosing a hole.
+- Tile grids must divide their range exactly. A grid that overshoots its end plane
+  puts two surfaces at the same z, which reads as a sawtooth at grazing angles.
