@@ -372,6 +372,51 @@ def main():
         flight('street_props_seawall', _x, Z_ESP1, DECK_Y, MOUTH_FLIGHT_W, TREAD_C,
                dirn=-1, ybot=Y_WALK)
         _nf += 1
+    # --- the railing --------------------------------------------------------------------------
+    # The reference has a railing along the promenade edge and a 1.2 m deck with no rail is a
+    # place you fall off. Posts every 4 m with two rails, broken at every flight so the stairs
+    # are open. Posts are four-sided boxes without caps, which is 8 triangles each: at 2 km a
+    # capped box would cost 12,000 triangles for faces nobody can see from a camera at eye height.
+    RAIL_C = (0.400, 0.415, 0.420)
+    RAIL_TOP, RAIL_MID, POST = 1.05, 0.55, 0.075
+
+    def _box1(L, x0, x1, y0, y1, z0, z1, col):
+        """A box as faces, single winding: the props material is double-sided, so the second
+        winding is 8 wasted triangles on every post and every rail."""
+        _q(L, (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), col, both=False)
+        _q(L, (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), col, both=False)
+        _q(L, (x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0), col, both=False)
+        _q(L, (x1, y0, z0), (x1, y0, z1), (x1, y1, z1), (x1, y1, z0), col, both=False)
+        _q(L, (x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1), col, both=False)
+        _q(L, (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), col, both=False)
+
+    def railing(za, gaps, posts=8.0):
+        """Runs of railing between the flights, a post every 4 m.
+
+        The runs are merged before anything is emitted: a rail per 4 m cell put a quad boundary
+        at every cell and cost 65,000 triangles for a fence. Merged, the same railing is about
+        9,000.
+        """
+        L = layer('street_props_seawall')
+        runs, x = [], X0
+        for a, b in sorted(gaps):
+            if a > x:
+                runs.append((x, a))
+            x = max(x, b)
+        if x < X1:
+            runs.append((x, X1))
+        for xa, xb in runs:
+            for y in (DECK_Y + RAIL_TOP, DECK_Y + RAIL_MID):
+                _box1(L, xa, xb, y, y + 0.06, za - 0.03, za + 0.03, RAIL_C)
+            n = max(1, int(round((xb - xa) / posts)))
+            for i in range(n + 1):
+                xp = xa + (xb - xa) * i / n
+                _box1(L, xp - POST, xp + POST, DECK_Y, DECK_Y + RAIL_TOP + 0.06,
+                      za - POST, za + POST, RAIL_C)
+
+    railing(Z_BOARD1 - 0.20, sand_gaps)
+    railing(Z_ESP1 + 0.20, esp_gaps)
+    print('railing runs on both edges, posts every 4 m, gaps at every flight')
     print('flights %d (%d to the sand, %d up from the esplanade)' % (_nf, len(SAND_FLIGHTS), len(ESP_FLIGHTS)))
     print('  sand flights (x, risers, riser m, bottom y): %s' % (_risers[:6],))
     print('  bottom y range %.3f..%.3f' % (min(r[3] for r in _risers), max(r[3] for r in _risers)))
