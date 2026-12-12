@@ -25,10 +25,11 @@ read off the palette, not off the file. The file had 484 primitives.
 
 ## Current verified numbers (measured on the file, loaded by three.js)
 
-- `work/full_blockout.glb`: 12.46 MB, 533,096 triangles, 477,236 vertices
-- 31 primitives, 31 materials, valid against the glTF 2.0 loader in three.js r160
-- 33 draw calls in the engine frame (31 model + sky + open sea plane)
-- 63.8 percent of the 19,866,764 B proven load ceiling
+- `work/full_blockout.glb`: 14,477,864 B (14.48 MB), 533,096 triangles, 477,236 vertices
+- 72 primitives, 72 materials, valid against the glTF 2.0 loader in three.js r160
+- 73 draw calls in the engine frame (72 model + sky + open sea plane); the count rose from 31
+  when the facade value range widened, because more distinct material colours mean more groups
+- 72.9 percent of the 19,866,764 B proven load ceiling
 - built in ~12 s by `work/fullmap.py`
 
 ## How to verify a build
@@ -39,6 +40,13 @@ read off the palette, not off the file. The file had 484 primitives.
 The page reports `LOADED prims=... sand=... water=...` and then
 `READY calls=... tris=...`. If it prints `LOAD ERROR` the file is not publishable, whatever
 the build printed. See `engine/README.md`.
+
+## Open defect: no visible cast shadows at a low sun (12 December, 03:26)
+
+With the sun at azimuth 258, elevation 13, frames shot along the frontage show lit walls and
+no cast shadows on the road or the sand. Either the shadow camera does not cover the frame,
+or `sun.shadow.bias -0.0006` / `normalBias 0.25` is killing grazing shadows. Not yet
+diagnosed. Until it is, do not claim the light is finished.
 
 ## Other things that bit us
 
