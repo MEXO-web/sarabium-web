@@ -99,7 +99,12 @@ G0 = (0.300, 0.296, 0.286)   # block interior ground
 G8 = (0.330, 0.322, 0.312)   # floor reveal band: same grey family, a shade darker so it
                              # reads as a line at any angle, no material
 WATER = (0.120, 0.290, 0.430)
+UMB_CANOPY = [(0.560, 0.520, 0.450), (0.430, 0.180, 0.150), (0.200, 0.300, 0.345)]
+LOUNG_C = (0.520, 0.490, 0.430)
+PERSON_C = [(0.600, 0.520, 0.420), (0.640, 0.300, 0.240), (0.280, 0.360, 0.480),
+            (0.220, 0.200, 0.190)]
 COLS = [G0, G1, G2, G3, G4, G5, G6, G7, WATER, G8, MARK_C]
+COLS.extend(UMB_CANOPY + [LOUNG_C] + PERSON_C)
 
 V = []
 
@@ -705,29 +710,83 @@ def kiosk(cx, cy, w=3.0, d=2.5, h=2.8):
         z0 + h, z0 + h + 0.15, G3)
 
 
-def umbrella(cx, cy, dia=2.4, n=12, z_under=2.2, pole_r=0.07):
-    """A flat disc at 2.4 m diameter on a thin pole, canopy underside at 2.2 m above the
-    sand. A disc lying on the sand reads as a stain; lifted on a pole it reads as an object."""
-    z0 = sand_z(cx); zc = z0 + z_under
+def umbrella(cx, cy, dia=2.4, col=None, tilt=0.0):
+    """A canopy on a thin pole. A disc lying on the sand reads as a stain; lifted on a pole it
+    reads as an object. tilt leans the canopy so a cluster does not read as a printed pattern."""
+    col = col if col is not None else UMB_CANOPY[0]
+    n = 12
+    z0 = sand_z(cx); zc = z0 + 2.15
     for i in range(4):
         a = 2 * math.pi * i / 4; b = 2 * math.pi * (i + 1) / 4
-        quad((cx + pole_r * math.cos(a), cy + pole_r * math.sin(a), z0),
-             (cx + pole_r * math.cos(b), cy + pole_r * math.sin(b), z0),
-             (cx + pole_r * math.cos(b), cy + pole_r * math.sin(b), zc),
-             (cx + pole_r * math.cos(a), cy + pole_r * math.sin(a), zc), G3)
-    pts = [(cx + dia / 2 * math.cos(2 * math.pi * i / n), cy + dia / 2 * math.sin(2 * math.pi * i / n))
-           for i in range(n)]
+        quad((cx + 0.07 * math.cos(a), cy + 0.07 * math.sin(a), z0),
+             (cx + 0.07 * math.cos(b), cy + 0.07 * math.sin(b), z0),
+             (cx + 0.07 * math.cos(b), cy + 0.07 * math.sin(b), zc),
+             (cx + 0.07 * math.cos(a), cy + 0.07 * math.sin(a), zc), G3)
+    pts = []
+    for i in range(n):
+        a = 2 * math.pi * i / n
+        r = dia / 2
+        pts.append((cx + r * math.cos(a) + tilt * math.cos(a) * 0.35,
+                    cy + r * math.sin(a),
+                    zc + tilt * math.cos(a) * 0.35 - 0.10))
+    apex = (cx, cy, zc + 0.38)
     for i in range(n):
         a = pts[i]; b = pts[(i + 1) % n]
-        tri((cx, cy, zc + 0.35), (a[0], a[1], zc), (b[0], b[1], zc), G2)
-    # contact shadow: a flat dark patch on the sand under the canopy, 3 mm above it
+        tri(apex, (a[0], a[1], a[2]), (b[0], b[1], b[2]), col)
+    # Underside. From eye height on the sand every canopy is seen from below, and a downward
+    # face receives no sun: at the canopy's own albedo it renders as a dark moth. Canvas is thin
+    # and light passes through it, so the underside carries a much lighter albedo and reads as
+    # cream cloth in shade.
+    under = tuple(min(1.0, c * 2.1 + 0.06) for c in col)
+    for i in range(n):
+        a = pts[i]; b = pts[(i + 1) % n]
+        tri((apex[0], apex[1], apex[2] - 0.05), (b[0], b[1], b[2]), (a[0], a[1], a[2]), under)
+    # a short hanging valance at the rim: without it the canopy is a floating cone
+    for i in range(n):
+        a = pts[i]; b = pts[(i + 1) % n]
+        quad((a[0], a[1], a[2]), (b[0], b[1], b[2]),
+             (b[0], b[1], b[2] - 0.14), (a[0], a[1], a[2] - 0.14), col)
     sdn = (G5[0] * 0.55, G5[1] * 0.55, G5[2] * 0.55)
-    m_ = 16
+    m_ = 14
     cp = [(cx + dia / 2 * 0.92 * math.cos(2 * math.pi * i / m_),
            cy + dia / 2 * 0.92 * math.sin(2 * math.pi * i / m_)) for i in range(m_)]
     for i in range(m_):
         a = cp[i]; b = cp[(i + 1) % m_]
-        tri((cx, cy, z0 + 0.003), (a[0], a[1], sand_z(a[0]) + 0.003), (b[0], b[1], sand_z(b[0]) + 0.003), sdn)
+        tri((cx, cy, z0 + 0.003), (a[0], a[1], sand_z(a[0]) + 0.003),
+            (b[0], b[1], sand_z(b[0]) + 0.003), sdn)
+
+
+def lounger(cx, cy, ang, col=None):
+    """A sunbed: a low slab with a raised back, 1.9 m long. The back is what makes it read as
+    furniture rather than a box at distance."""
+    col = col if col is not None else LOUNG_C
+    z0 = sand_z(cx)
+    ca, sa = math.cos(ang), math.sin(ang)
+    hl, hw = 0.95, 0.34
+    pts = [(cx + ca * hl - sa * hw, cy + sa * hl + ca * hw),
+           (cx + ca * hl + sa * hw, cy + sa * hl - ca * hw),
+           (cx - ca * hl + sa * hw, cy - sa * hl - ca * hw),
+           (cx - ca * hl - sa * hw, cy - sa * hl + ca * hw)]
+    top = z0 + 0.36
+    for i in range(4):
+        a = pts[i]; b = pts[(i + 1) % 4]
+        quad((a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], top), (a[0], a[1], top), col)
+    quad((pts[0][0], pts[0][1], top), (pts[1][0], pts[1][1], top),
+         (pts[2][0], pts[2][1], top), (pts[3][0], pts[3][1], top), col)
+    # backrest: a real quad off the head end, four distinct corners. The first version passed
+    # the same point twice, which collapses the quad to a triangle and made every sunbed read
+    # as a sheet of paper lying on the sand.
+    hx, hy = -ca * 0.30, -sa * 0.30
+    quad((pts[0][0], pts[0][1], top), (pts[3][0], pts[3][1], top),
+         (pts[3][0] + hx, pts[3][1] + hy, top + 0.44),
+         (pts[0][0] + hx, pts[0][1] + hy, top + 0.44), col)
+
+
+def person(cx, cy, col):
+    z0 = sand_z(cx)
+    box(cx - 0.19, cx + 0.19, cy - 0.13, cy + 0.13, z0, z0 + 1.02, col)
+    box(cx - 0.16, cx + 0.16, cy - 0.11, cy + 0.11, z0 + 1.02, z0 + 1.46, col)
+    box(cx - 0.09, cx + 0.09, cy - 0.09, cy + 0.09, z0 + 1.46, z0 + 1.74, col)
 
 
 nl = 0; nk = 0; nu = 0
@@ -739,11 +798,47 @@ y = -HALF + 90.0
 while y < HALF - 90.0:
     kiosk(SAND_X1 - 3.5, y); nk += 1
     y += 180.0
-for uy in [-HALF + 150.0 + i * 260.0 for i in range(11)]:
-    for k in range(4):
-        for j in range(5):
-            umbrella(SAND_X1 - 22.0 - k * 6.0, uy + j * 3.5)
-            nu += 1
+
+# Beach crowds. The first pass was eleven rigid 4 x 5 blocks of identical umbrellas 260 m
+# apart, which left most of the shore empty and the occupied stretches reading as a printed
+# grid - the barber pole again in a different material. Clusters instead: a loose jittered
+# group of 2 to 9 umbrellas in three canopy colours at two diameters, with loungers and a few
+# people, gaps between the groups, and whole stretches left empty.
+_brng = random.Random(4417)      # cluster placement and form
+_hrng = random.Random(991)       # people, drawn from their own stream so a change to the
+                                 # crowd rules does not reshuffle where the clusters stand
+nlo = 0; npe = 0
+# Clusters sit on a 26 m lattice with jitter rather than on a free walk: a free walk with a
+# random gap reshuffles the whole shore whenever a rule changes, and it left the stretch in
+# front of the coast camera empty twice. The lattice guarantees the shore is populated every
+# 26 m or so while the jitter, the varied cluster size and the occasional skipped step keep it
+# from reading as a row.
+_y0 = -HALF + 60.0
+_uy = _y0
+while _uy < HALF - 60.0:
+    if _brng.random() < 0.12:
+        _uy += 26.0
+        continue
+    _cx = SAND_X1 - _brng.uniform(8.0, 36.0)
+    _cy = _uy + _brng.uniform(-6.0, 6.0)
+    _size = _brng.choice([2, 3, 4, 5, 5, 6, 7, 9, 11])
+    for _i in range(_size):
+        _ox = _brng.uniform(-6.5, 6.5)
+        _oy = _brng.uniform(-6.5, 6.5)
+        _dia = _brng.choice([2.4, 2.4, 2.8, 3.2])
+        umbrella(_cx + _ox, _cy + _oy, _dia,
+                 UMB_CANOPY[_brng.randrange(3)], tilt=_brng.uniform(-0.5, 0.5))
+        nu += 1
+        if _brng.random() < 0.55:
+            lounger(_cx + _ox + _brng.uniform(-1.8, 1.8), _cy + _oy + _brng.uniform(-1.8, 1.8),
+                    _brng.uniform(0.0, 3.14), LOUNG_C)
+            nlo += 1
+    for _i in range(_hrng.randrange(0, 3)):
+        person(_cx + _hrng.uniform(-9.0, 9.0), _cy + _hrng.uniform(-11.0, 11.0),
+               PERSON_C[_hrng.randrange(4)])
+        npe += 1
+    _uy += 26.0
+print("beach crowds: %d umbrellas, %d loungers, %d people" % (nu, nlo, npe))
 print("beach: %d lifeguard towers, %d kiosks, %d umbrella discs" % (nl, nk, nu))
 
 # --- one mannequin on the pavement of the coast road, for the street frame ---
