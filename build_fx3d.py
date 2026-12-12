@@ -381,6 +381,47 @@ def _crown_z(x,y,deck=0.052,top=0.30,ramp=2.0):
     if d>=ramp: return top
     return deck+(top-deck)*(d/ramp)
 
+# --- the coast edge -----------------------------------------------------------------------
+# The map's south edge is glb z 1.4 (map y -1.4) and twelve streets run past it, to map y -60,
+# over where the coast strip's footway, coast road, esplanade, boardwalk and sand go. Main
+# approved trimming road and kerb at the coast road's north kerb line, glb z 4.4 = map y -4.4,
+# keeping the 3 m footway. Done here, on the way geometry is made, rather than as a pass over
+# the exported GLB: the exporter packs several accessors into one bufferView, so a GLB-level
+# trim cannot drop the old bytes and the trimmed file came out 623 KB BIGGER.
+_CLIP_Y = float(_os.environ.get('COAST_CLIP_Y', '-4.4'))
+_COAST_EDGE = sbox(-1e6, _CLIP_Y, 1e6, 1e6)
+
+
+def _clip_way(nds):
+    """Keep the part of a way inside the map, i.e. map y >= _CLIP_Y."""
+    pts = [m(a_, b_) for a_, b_ in nds]
+    if min(q[1] for q in pts) >= _CLIP_Y:
+        return nds
+    try:
+        cut = LineString(pts).intersection(_COAST_EDGE)
+    except Exception:
+        return nds
+    parts = [cut] if cut.geom_type == 'LineString' else list(getattr(cut, 'geoms', []))
+    parts = [q for q in parts if q.geom_type == 'LineString' and len(q.coords) > 1]
+    if not parts:
+        return []
+    longest = max(parts, key=lambda q: q.length)
+    return [(y / MY + S, x / MX + Wl) for x, y in longest.coords]
+
+
+# Every pass below reads `ways`: the carriageway ribbons, the kerbs, the paint, the street
+# furniture spacing. Trimming the list once keeps all of them on the same edge, instead of
+# trimming one pass and leaving the next to lay a kerb or a lamp out in the sand.
+_NCUT = 0
+for _i, (_t3, _n3) in enumerate(ways):
+    if _t3.get('highway') in RW and len(_n3) > 1:
+        _c3 = _clip_way(_n3)
+        if len(_c3) != len(_n3):
+            _NCUT += 1
+            ways[_i] = (_t3, _c3)
+print('coast edge: trimmed %d road ways at map y %.2f' % (_NCUT, _CLIP_Y), flush=True)
+
+
 for tags,nds in ways:
     if not nds: continue
     hw=tags.get('highway'); rw=tags.get('railway')

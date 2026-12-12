@@ -45,6 +45,32 @@ Z_ESP1 = Z_ROAD1 + ESP
 Z_BOARD1 = Z_ESP1 + BOARD
 Z_SAND1 = Z_BOARD1 + SAND
 
+# --- junction mouths -----------------------------------------------------------------------
+# Ten streets cross the town's south edge and meet the coast road. Main approved cutting a
+# mouth in the coast road's north kerb for each. A mouth is more than a kerb gap: the 3 m
+# footway band is where each street's carriageway passes, so the pavement is cut out over the
+# mouth, the seam kerb at z 1.4 is cut, and the coast road's north kerb at z 4.4 is cut. The
+# town's carriageway sits at y 0.05 and so does the coast road's, so a mouth is flat from the
+# town edge into the carriageway with no lip to trip a pedestrian or a car.
+#
+# The spans are measured, not nominal: they are the x intervals where the town's own
+# carriageway triangles meet the cut line at z 4.4 in tris_fx_base.pkl. A nominal 9 m street
+# arrives 10.2 m wide in x where the way runs at an angle, and a notch cut to the nominal
+# width would leave a sliver of nothing at the street edge. Each span is shrunk 0.03 m so the
+# pavement edge lands on asphalt rather than beside it.
+MOUTH_SPANS = [
+    (73.22, 83.41),
+    (187.43, 203.66),
+    (204.98, 213.01),
+    (546.85, 558.04),
+    (612.07, 621.22),
+    (654.31, 663.27),
+    (954.92, 965.17),
+    (1564.35, 1581.05),
+    (1622.01, 1634.43),
+    (1922.80, 1950.25),
+]
+
 SAND_DRY = (0.560, 0.500, 0.395)
 SAND_WET = (0.395, 0.360, 0.300)
 PAVE = (0.331, 0.254, 0.133)
@@ -77,6 +103,54 @@ def grid(name, x0, x1, z0, z1, yfun, cfun, step):
             x = x0 + (x1 - x0) * i / nx
             L['v'].append((x, yfun(x, z), z))
             L['c'].append(cfun(x, z))
+    for j in range(nz):
+        for i in range(nx):
+            a = base + j * (nx + 1) + i
+            b, c, d = a + 1, a + nx + 1, a + nx + 2
+            L['i'].extend((a, b, d, a, d, c))
+
+
+MOUTH_RAMP = 0.35   # the pavement falls to the carriageway over this, so a mouth is flush
+
+
+def mouth_factor(x):
+    """0 on the pavement, 1 in the mouth, and a straight ramp between the two."""
+    for a, b in MOUTH_SPANS:
+        if a <= x <= b:
+            return 1.0
+        if a - MOUTH_RAMP < x < a:
+            return (x - (a - MOUTH_RAMP)) / MOUTH_RAMP
+        if b < x < b + MOUTH_RAMP:
+            return 1.0 - (x - b) / MOUTH_RAMP
+    return 0.0
+
+
+def foot_y(x, z):
+    f = mouth_factor(x)
+    return Y_WALK + (Y_ROAD - Y_WALK) * f
+
+
+def foot_c(x, z):
+    f = mouth_factor(x)
+    return tuple(PAVE[i] + (ROAD_C[i] - PAVE[i]) * f for i in range(3))
+
+
+def grid_mouths(name, x0, x1, z0, z1, yfun, cfun, step, spans):
+    """A grid whose x edges land on the mouth spans and their ramps, so the footway falls to
+    the carriageway exactly at the street edges and nowhere in between."""
+    L = layer(name)
+    nx0 = max(1, int(round((x1 - x0) / step)))
+    xs = sorted(set([x0 + (x1 - x0) * i / nx0 for i in range(nx0 + 1)]
+                    + [v for sp in spans for v in (sp[0] - MOUTH_RAMP, sp[0], sp[1], sp[1] + MOUTH_RAMP)
+                       if x0 < v < x1] + [x0, x1]))
+    nz = max(1, int(round((z1 - z0) / step)))
+    base = len(L['v'])
+    for j in range(nz + 1):
+        z = z0 + (z1 - z0) * j / nz
+        for x in xs:
+            L['v'].append((x, yfun(x, z), z))
+            L['c'].append(cfun(x, z))
+    nx = len(xs) - 1
     for j in range(nz):
         for i in range(nx):
             a = base + j * (nx + 1) + i
@@ -131,21 +205,37 @@ def const(y, col):
     return (lambda x, z: y), (lambda x, z: col)
 
 
-def kerb_face(name, za, ytop, ybot, step=8.0):
+def kerb_face(name, za, ytop, ybot, step=8.0, spans=()):
+    """A kerb face at constant z, in runs that stop at the mouth spans."""
     L = layer(name)
-    n = int(round((X1 - X0) / step))
-    for i in range(n):
-        xa = X0 + (X1 - X0) * i / n
-        xb = X0 + (X1 - X0) * (i + 1) / n
+    edges = sorted(set([X0 + (X1 - X0) * i / max(1, int(round((X1 - X0) / step)))
+                        for i in range(max(1, int(round((X1 - X0) / step))) + 1)]
+                       + [v for sp in spans for v in sp if X0 < v < X1]))
+    for xa, xb in zip(edges, edges[1:]):
+        if mouth_factor((xa + xb) * 0.5) > 0.5:
+            continue
         b = len(L['v'])
         L['v'].extend([(xa, ybot, za), (xb, ybot, za), (xb, ytop, za), (xa, ytop, za)])
         L['c'].extend([KERB_C] * 4)
         L['i'].extend((b, b + 1, b + 2, b, b + 2, b + 3))
 
 
+def mouth_sides(name, za, zb, ytop, ybot, spans):
+    """The two faces along each notch where the footway's cut edge meets the street's asphalt.
+    Emitted with both windings: the renderer does not promise which way a vertical face is seen
+    from, and 40 extra triangles is cheaper than a missing edge."""
+    L = layer(name)
+    for a, b in spans:
+        for x in (a, b):
+            c = len(L['v'])
+            L['v'].extend([(x, ybot, za), (x, ybot, zb), (x, ytop, zb), (x, ytop, za)])
+            L['c'].extend([KERB_C] * 4)
+            L['i'].extend((c, c + 1, c + 2, c, c + 2, c + 3,
+                           c, c + 2, c + 1, c, c + 3, c + 2))
+
+
 def main():
-    f, c = const(Y_WALK, PAVE)
-    grid('ground_pavement', X0, X1, Z_TOWN, Z_FOOT1, f, pave_c, 8.0)
+    grid_mouths('ground_pavement', X0, X1, Z_TOWN, Z_FOOT1, foot_y, foot_c, 8.0, MOUTH_SPANS)
     f, c = const(Y_ROAD, ROAD_C)
     grid('road_surface_coast', X0, X1, Z_FOOT1, Z_ROAD1, f, road_c, 8.0)
     f, c = const(Y_WALK, PAVE)
@@ -174,10 +264,11 @@ def main():
     grid('water_coast', X0, X1, Z_SAND1, Z_SAND1 + 40.0, water_y, water_c, 6.0)
     grid('water_coast', X0, X1, Z_SAND1 + 40.0, Z_SAND1 + 240.0, water_y, water_c, 24.0)
 
-    kerb_face('kerb_and_shoulder', Z_FOOT1, Y_WALK, Y_ROAD)
+    kerb_face('kerb_and_shoulder', Z_FOOT1, Y_WALK, Y_ROAD, spans=MOUTH_SPANS)
     kerb_face('kerb_and_shoulder', Z_ROAD1, Y_WALK, Y_ROAD)
     # the seam kerb: the town ground is at y 0.00, the coast footway at 0.15
-    kerb_face('kerb_and_shoulder', Z_TOWN, Y_WALK, 0.0)
+    kerb_face('kerb_and_shoulder', Z_TOWN, Y_WALK, 0.0, spans=MOUTH_SPANS)
+
 
     # --- GLB -------------------------------------------------------------------------------
     blob = bytearray()
