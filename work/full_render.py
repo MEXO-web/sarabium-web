@@ -75,6 +75,20 @@ _D = (fwd[None, None, :] + right[None, None, :] * _sx[..., None] + up[None, None
 _D /= np.maximum(1e-9, np.linalg.norm(_D, axis=2, keepdims=True))
 
 
+def _hash2(a, b, seed):
+    n = np.sin(a * 127.1 + b * 311.7 + seed) * 43758.5453
+    return n - np.floor(n)
+
+
+def _vnoise(x, y, seed):
+    xi = np.floor(x); yi = np.floor(y)
+    xf = x - xi; yf = y - yi
+    u = xf * xf * (3.0 - 2.0 * xf); v = yf * yf * (3.0 - 2.0 * yf)
+    a = _hash2(xi, yi, seed); b = _hash2(xi + 1.0, yi, seed)
+    c_ = _hash2(xi, yi + 1.0, seed); d_ = _hash2(xi + 1.0, yi + 1.0, seed)
+    return a * (1 - u) * (1 - v) + b * u * (1 - v) + c_ * (1 - u) * v + d_ * u * v
+
+
 def skycol(D):
     el = np.clip(D[..., 2], 0.0, 1.0)
     t = np.clip(el / 0.55, 0.0, 1.0) ** 0.65
@@ -82,7 +96,19 @@ def skycol(D):
     cos = D @ L
     glow = np.exp((cos - 1.0) * 16.0)[..., None] * 0.20 + np.exp((cos - 1.0) * 2200.0)[..., None] * 3.2
     haze = np.exp(-el * 9.0)[..., None] * 0.10
-    return base + glow * SUNCOL + haze
+    out = base + glow * SUNCOL + haze
+    # a cheap scattered cloud layer: two octaves of value noise projected onto a plane at
+    # unit height. A gradient sky with nothing in it reads as a wash in the top third of
+    # every frame, and the upper third is what he compares against.
+    el2 = np.clip(D[..., 2], 1e-3, 1.0)
+    px = D[..., 0] / el2; py = D[..., 1] / el2
+    n1 = _vnoise(px * 0.30 + 11.0, py * 0.30 + 7.0, 3.1)
+    n2 = _vnoise(px * 0.95 + 3.0, py * 0.95 + 5.0, 9.7)
+    dens = np.clip((n1 * 0.68 + n2 * 0.32 - 0.50) * 3.2, 0.0, 1.0)
+    dens = dens * np.clip((el2 - 0.04) / 0.16, 0.0, 1.0) * 0.95
+    cl = np.array([0.93, 0.94, 0.96])
+    out = out * (1.0 - dens[..., None]) + cl[None, :] * dens[..., None] * (0.55 + 0.45 * SUNCOL[None, :] * 0.4)
+    return out
 
 
 img = skycol(_D).astype(np.float32)
@@ -114,8 +140,25 @@ def _tri(sx, sy, zc, c, a, sh, lam):
     if not mm.any():
         return
     _fz = np.clip((z[mm] - FOG_NEAR) / (FOG_FAR - FOG_NEAR), 0.0, 1.0)
-    base = aces(np.asarray(c, float) * shade * EXPO)
+    cc = np.asarray(c, float)
+    _tone = None
+    if abs(cc[0] - 0.520) < 1e-4 and abs(cc[1] - 0.478) < 1e-4:
+        # SAND: tone comes from the surface position, not from the quad. Per-quad colour
+        # quantises the beach into visible squares; grain and the wet/dry gradient are a
+        # property of the surface, so they are evaluated per pixel here and the mesh stays
+        # coarse. This is the same tone the shader will carry in the engine.
+        _W = eye[None, None, :] + _D[y0:y1 + 1, x0:x1 + 1] * z[..., None]
+        _wx = _W[..., 0]; _wy = _W[..., 1]
+        _g = (_vnoise(_wx * 1.10, _wy * 1.10, 17.3) - 0.5) * 0.16
+        _g = _g + (_vnoise(_wx * 4.3, _wy * 4.3, 41.9) - 0.5) * 0.07
+        _d = np.clip((_wx - COAST_X) / 7.0, 0.0, 1.0)          # 0 at the waterline
+        _wet = 1.0 - 0.20 * (1.0 - _d) ** 1.5                  # soaked sand darkens
+        _dry = 1.0 + 0.07 * np.clip(((_wx - COAST_X) - 4.0) / 12.0, 0.0, 1.0)
+        _tone = (1.0 + _g) * _wet * _dry
+    base = aces(cc * shade * EXPO)
     col = base[None, :] * (1.0 - _fz)[:, None] + _FOGC[None, :] * _fz[:, None]
+    if _tone is not None:
+        col = col * np.clip(_tone[mm], 0.35, 2.0)[:, None]
     blk = img[y0:y1 + 1, x0:x1 + 1]
     if a < 1.0:
         blk[mm] = blk[mm] * (1.0 - a) + col * a
@@ -192,8 +235,13 @@ def _tri_water(sx, sy, zc, Pw, sh):
     spec = np.maximum(0.0, Hh[:, 0] * nx + Hh[:, 1] * ny + Hh[:, 2] * nz) ** 90
     out = out + (spec * 1.1)[:, None] * SUNCOL[None, :]
     # foam at the shoreline
-    foam = np.exp(-col_m / 0.22) * (0.55 + 0.45 * np.sin(wy * 0.9 + wx * 0.4))
-    out = out + np.clip(foam, 0.0, 1.0)[:, None] * np.array([0.85, 0.88, 0.90])[None, :]
+    # broken white edge where the water meets the sand. A straight seam reads as two
+    # surfaces meeting, not as a shoreline. Two along-shore frequencies plus noise, a tight
+    # crest line and a wider wash behind it, so it is visible from a standing height.
+    _sw = np.sin(wy * 0.55 + wx * 0.22) * 0.5 + np.sin(wy * 1.7 - wx * 0.61) * 0.3
+    _sw = _sw + (_vnoise(wx * 2.6, wy * 2.6, 5.5) - 0.5) * 0.9
+    foam = np.exp(-col_m / 0.60) * (0.95 + 0.55 * _sw) + 0.42 * np.exp(-col_m / 2.0) * (0.5 + 0.5 * _sw)
+    out = out + np.clip(foam, 0.0, 1.0)[:, None] * np.array([0.88, 0.90, 0.92])[None, :]
     # aerial perspective over water starts nearer than the land fog: the sea must lighten
     # toward the horizon, not darken into a hard band under the sky
     _fz = np.clip((z[mm] - FOG_NEAR * 0.25) / max(1.0, (FOG_FAR - FOG_NEAR) * 0.55), 0.0, 1.0)

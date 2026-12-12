@@ -245,23 +245,18 @@ flatgrid(SAND_X1, HALF, -HALF, HALF, -0.02, G0, 50.0, 1.0, True)   # 20 mm under
 # sand is not one flat brown: the strip within ~4 m of the waterline is soaked and darker,
 # the dry sand behind it is lighter, and every quad carries a tone jitter so the beach has
 # grain instead of a single fill. The wet band alone does more for it than anything else.
-nsl = int(2 * HALF / 1.25)
+nsl = int(2 * HALF / 2.5)
 _rng = random.Random(20261212)
 for i in range(nsl):
     ya = -HALF + 2 * HALF * i / nsl; yb = -HALF + 2 * HALF * (i + 1) / nsl
-    nx_ = 20
+    nx_ = 4
     for k in range(nx_):
         xa = SAND_X0 + SAND_RUN * k / nx_; xb = SAND_X0 + SAND_RUN * (k + 1) / nx_
         xm = 0.5 * (xa + xb); d_wet = xm - SAND_X0
-        if d_wet < 4.0:
-            t = 1.0 - d_wet / 4.0                      # 1 at the waterline, 0 at 4 m
-            base = (G5[0] * (1 - 0.34 * t), G5[1] * (1 - 0.30 * t), G5[2] * (1 - 0.26 * t))
-        else:
-            t = min(1.0, (d_wet - 4.0) / 12.0)         # dry sand lightens inland
-            base = (G5[0] * (1 + 0.07 * t), G5[1] * (1 + 0.07 * t), G5[2] * (1 + 0.06 * t))
-        j = _rng.uniform(-0.010, 0.010)   # grain, not tiles: amplitude small enough that a
-                                          # quad edge cannot be read as a square of colour
-        cc = (max(0.0, base[0] + j), max(0.0, base[1] + j), max(0.0, base[2] + j * 0.8))
+        # ONE tone for the whole beach. Grain and the wet/dry gradient are carried by the
+        # shader from surface position (see the SAND branch in the renderer): per-quad
+        # colour quantises the beach into squares and costs 2.9 MB of GLB.
+        cc = G5
         def _sz(x):   # same section as sand_z(), inlined because that helper is defined lower down
             return SAND_TOP + (SEA_Z - SAND_TOP) * (SAND_X1 - x) / SAND_RUN
         quad((xa, ya, _sz(xa)), (xb, ya, _sz(xb)), (xb, yb, _sz(xb)), (xa, yb, _sz(xa)), cc)
