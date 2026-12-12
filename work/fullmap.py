@@ -522,27 +522,42 @@ for si, (h, wdt, pave, a, b, wi) in enumerate(segs):
 # --- street wall along the authored coast road: the beachfront frontage ------
 # The OSM roads stop at the frontage line, so without this the coast road has no
 # buildings on it and the beachfront reads as empty ground.
+# Buildings, not a ribbon. Four to eight bays share one height, one cornice line and one
+# frontage plane, and the run steps between buildings: a single height for thirty bays reads
+# as a wall with a grid on it, which is what the owner rejected.
+FRONTAGE = []
 ys = -HALF + 6.0
 while ys < HALF - 8.0:
-    w = rng.uniform(5.0, 9.0)
-    if ys + w > HALF - 6.0:
-        w = HALF - 6.0 - ys
-        if w < 4.0:
-            break
-    if any(m[0] - 9.0 < ys + w and ys < m[1] + 9.0 for m in merged):
+    nb = rng.choice([4, 5, 5, 6, 7, 8])
+    nf = rng.choice([3, 4, 4, 5, 5, 6])
+    setback = rng.choice([0.0, 0.0, 0.0, 0.5, 0.5])
+    b_y0 = ys
+    for _b in range(nb):
+        w = rng.uniform(5.0, 9.0)
+        if ys + w > HALF - 6.0:
+            w = HALF - 6.0 - ys
+            if w < 4.0:
+                break
+        if any(m[0] - 9.0 < ys + w and ys < m[1] + 9.0 for m in merged):
+            ys += w
+            continue
+        depth = rng.uniform(11.0, 15.0)
+        fx = FRONT_X + setback
+        bb = (fx, ys, fx + depth, ys + w)
+        if box_hits(bb):
+            ys += w
+            continue
+        add_shop(bb)
+        shop_box(fx, ys + w, 0.0, -1.0, w, depth, nf)
+        BLOCK_BB.append(bb + (nf * FLOOR_F,))
         ys += w
-        continue
-    depth = rng.uniform(11.0, 15.0)
-    bb = (FRONT_X, ys, FRONT_X + depth, ys + w)
-    if box_hits(bb):
-        ys += w
-        continue
-    add_shop(bb)
-    nf = rng.choice([3, 4, 4, 5, 5, 3])
-    shop_box(FRONT_X, ys + w, 0.0, -1.0, w, depth, nf)
-    BLOCK_BB.append(bb + (nf * FLOOR_F,))
-    ys += w
-print("coast frontage built to y %.0f" % ys)
+    if ys > b_y0 + 4.0:
+        FRONTAGE.append((round(b_y0, 2), round(ys, 2), nf, setback))
+print("coast frontage built to y %.0f in %d buildings" % (ys, len(FRONTAGE)))
+with open(D + 'work/frontage.json', 'w') as fh:
+    json.dump({'front_x': FRONT_X, 'floor_f': FLOOR_F, 'kerb': KERB,
+               'buildings': [{'y0': a, 'y1': b, 'floors': f, 'setback': sb}
+                             for (a, b, f, sb) in FRONTAGE]}, fh)
 
 print("reject reasons", R_)
 print("fillers: %d" % fillers)

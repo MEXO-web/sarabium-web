@@ -394,83 +394,74 @@ loader.load('../work/full_blockout.glb', (gltf) => {
   scene.add(sea);
 
   // --- shopfronts along the promenade frontage --------------------------------
-  // The generated street wall is flat panels: bays, a door, storey reveal bands, no openings.
-  // The frontage the camera actually sees is this asset, instanced at ground level in rhythm,
-  // with the generated block sitting above and behind it.
+  // The frontage is authored by work/fullmap.py as BUILDINGS: four to eight bays share one
+  // height, one cornice line and one frontage plane, and the run steps between them. The engine
+  // reads work/frontage.json and places a bay asset per 4 m pitch inside each building, at that
+  // building's setback, with the window rows clamped to that building's own height.
   if (num('shop', 1) > 0.5) {
-    const SX = num('shop_x', -577.45), SP = num('shop_pitch', 4.0);
-    const SY = num('shop_y', -120.0), SN = num('shop_n', 10);
+    const SY = num('shop_y', -160.0), RANGE = num('shop_range', 80.0);
+    const PITCH = 4.0, PROUD = 0.45;
     window.__ASSETPENDING__ = true;
-    loader.load('../assets/bay_A.glb', (g) => {
+    Promise.all([
+      new Promise((res, rej) => loader.load('../assets/bay_A.glb', res, undefined, rej)),
+      fetch('../work/frontage.json').then(r => r.json())
+    ]).then(([g, FR]) => {
       const bb = new THREE.Box3().setFromObject(g.scene);
       const cc = bb.getCenter(new THREE.Vector3());
-      g.scene.position.set(-cc.x, -bb.min.y, -cc.z);   // centred on x/z, sitting on z=0
-      // A shop interior seen from a bright street is DARK - darker than the plaster around it.
-      // Out of the box these materials are brighter than the piers, so the opening reads as a
-      // lit wall panel rather than a hole. Take the interior well below the piers in value.
+      g.scene.position.set(-cc.x, -bb.min.y, -cc.z);
       g.scene.traverse((o) => {
         if (!o.isMesh) return;
         for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
           if (!m || !m.name) continue;
           if (/sf_(back|counter|goods|floor|interior|dark)/.test(m.name)) {
-            m.color.multiplyScalar(0.26);
-            m.roughness = 0.92; m.metalness = 0.0;
+            m.color.multiplyScalar(0.26); m.roughness = 0.92; m.metalness = 0.0;
           }
-          // The bay's glazing is (0.335, 0.385, 0.455) at roughness 0.13: brighter than the wall
-          // around it, so the ground floor reads as a white band at eye level. Bring it down
-          // until the sign bands, not the glass, are the brightest thing down there.
-          if (m.name === 'mr_glass_sky') {
-            m.color.multiplyScalar(0.60);
-            m.roughness = 0.20;
-          }
+          if (m.name === 'mr_glass_sky') { m.color.multiplyScalar(0.42); m.roughness = 0.20; }
         }
       });
-      for (let i = 0; i < SN; i++) {
-        const outer = new THREE.Object3D();
-        outer.rotation.z = -Math.PI / 2;               // face west, toward the sea
-        const inner = g.scene.clone(true);
-        inner.rotation.x = Math.PI / 2;                // asset is Y-up, scene is Z-up
-        outer.add(inner);
-        outer.position.set(SX, SY + (i - (SN - 1) / 2) * SP, 0.0);
-        scene.add(outer);
-        // signboard band across the top of the bay: a real shopfront has one, and it closes the
-        // gap between the shopfront's 3.24 m top edge and the generated wall above it.
-
-      }
-      // upper-floor windows: the same asset-and-instance trick as the shopfronts. A surround
-      // standing proud of the wall and a dark pane recessed behind it, in a grid over the bays.
-      // Two instanced meshes, so the whole frontage is two draw calls.
-      const NW = 1, NS = 3, WZ0 = 4.20, WST = 3.60;
-      const paneGeo  = new THREE.BoxGeometry(0.14, 0.92, 1.40);
-      const frameGeo = new THREE.BoxGeometry(0.12, 1.14, 1.62);
-      // glass outdoors reflects the sky: a dark blue-grey, lighter than the shadowed room behind it,
-      // not a black hole against a bright wall.
-      const paneMat  = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.185, 0.225, 0.270), roughness: 0.16, metalness: 0.0 });
-      const frameMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.640, 0.620, 0.575), roughness: 0.93, metalness: 0.0 });
-      const nWin = SN * NW * NS;
-      const iP = new THREE.InstancedMesh(paneGeo, paneMat, nWin);
-      const iF = new THREE.InstancedMesh(frameGeo, frameMat, nWin);
-      const MX = new THREE.Matrix4(); let kk = 0;
-      for (let i = 0; i < SN; i++) {
-        const y0 = SY + (i - (SN - 1) / 2) * SP;
-        for (let st = 0; st < NS; st++) {
-          for (let c = 0; c < NW; c++) {
-            const yy = y0 + (c - (NW - 1) / 2) * (SP / NW);
-            const zz = WZ0 + st * WST + 0.90;
-            // the surround is a solid box, not a ring: it must sit BEHIND the pane, or its own
-            // face covers the glass and every window reads as a pale blank panel.
-            MX.makeTranslation(SX - 0.18 + 0.03, yy, zz); iF.setMatrixAt(kk, MX);
-            MX.makeTranslation(SX - 0.18 - 0.04, yy, zz); iP.setMatrixAt(kk, MX);
-            kk++;
+      const wins = [];
+      let bays = 0, builds = 0;
+      for (const b of FR.buildings) {
+        if (b.y1 <= SY - RANGE || b.y0 >= SY + RANGE) continue;
+        builds++;
+        const faceX = FR.front_x + b.setback - PROUD;
+        const nb = Math.max(1, Math.floor((b.y1 - b.y0 - 0.6) / PITCH));
+        const y00 = b.y0 + (b.y1 - b.y0 - nb * PITCH) / 2 + PITCH / 2;
+        for (let i = 0; i < nb; i++) {
+          const yy = y00 + i * PITCH;
+          if (yy < SY - RANGE || yy > SY + RANGE) continue;
+          const outer = new THREE.Object3D();
+          outer.rotation.z = -Math.PI / 2;
+          const inner = g.scene.clone(true);
+          inner.rotation.x = Math.PI / 2;
+          outer.add(inner);
+          outer.position.set(faceX, yy, 0.0);
+          scene.add(outer);
+          bays++;
+          for (let st = 1; st < b.floors; st++) {
+            const zz = 4.20 + (st - 1) * 3.60 + 0.90;
+            if (zz + 0.70 > b.floors * FR.floor_f - 0.25) break;
+            wins.push([faceX, yy, zz]);
           }
         }
       }
+      const paneGeo  = new THREE.BoxGeometry(0.14, 0.92, 1.40);
+      const frameGeo = new THREE.BoxGeometry(0.12, 1.14, 1.62);
+      const paneMat  = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.185, 0.225, 0.270), roughness: 0.16, metalness: 0.0 });
+      const frameMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.640, 0.620, 0.575), roughness: 0.93, metalness: 0.0 });
+      const iP = new THREE.InstancedMesh(paneGeo, paneMat, Math.max(1, wins.length));
+      const iF = new THREE.InstancedMesh(frameGeo, frameMat, Math.max(1, wins.length));
+      const MX = new THREE.Matrix4();
+      wins.forEach(([fx, yy, zz], k) => {
+        MX.makeTranslation(fx + 0.03, yy, zz); iF.setMatrixAt(k, MX);
+        MX.makeTranslation(fx - 0.04, yy, zz); iP.setMatrixAt(k, MX);
+      });
+      iP.count = wins.length; iF.count = wins.length;
       iP.instanceMatrix.needsUpdate = true; iF.instanceMatrix.needsUpdate = true;
       scene.add(iF); scene.add(iP);
-      console.log('WINDOWS ' + nWin);
-      console.log('SHOPFRONTS ' + SN + ' x=' + SX + ' y0=' + SY + ' pitch=' + SP);
+      console.log('FRONTAGE buildings=' + builds + ' bays=' + bays + ' windows=' + wins.length);
       window.__ASSETPENDING__ = false;
-    }, undefined, (e) => { console.log('SHOPFAIL ' + (e && e.message)); window.__ASSETPENDING__ = false; });
+    }).catch((e) => { console.log('SHOPFAIL ' + (e && e.message)); window.__ASSETPENDING__ = false; });
   }
 
   let frames = 0;
