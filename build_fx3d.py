@@ -2108,6 +2108,16 @@ from shapely.geometry import box as _BOX9
 from shapely.ops import unary_union as _UU9
 from shapely.ops import triangulate as _TR9
 _RING = _BOX9(-3000.0, -3000.0, 5000.0, 5000.0).difference(_BOX9(_RX0, _RY0, _RX1, _RY1))
+# THE COAST'S FOOTPRINT IS A THIRD HOLE IN THE RING. The ring is a plane at -0.05 and the whole
+# coast strip lives outside the raster, so the ring lay over the beach and the sea and painted
+# them out: lifting the water above it was not enough, because 5 to 15 cm does not beat a
+# co-planar plane a few hundred metres away in a depth test. The strip's own ground is the
+# surface there now, so the ring stops at its edge.
+# The hole gets its own backstop, a plain plane at -2.0 under the footprint, so a coast that has
+# not loaded yet or has failed is a two metre drop onto a flat plane rather than a hole in the
+# world - the same safety the ring gives everywhere else.
+_COAST_FOOT = _BOX9(-6.0, -314.4, 2028.0, -1.4)
+_RING = _RING.difference(_COAST_FOOT)
 try:
     _WT = [Polygon([(t[0][0], t[0][1]), (t[1][0], t[1][1]), (t[2][0], t[2][1])])
            for t in LAYERS.get(5, [])]
@@ -2121,7 +2131,14 @@ for _poly in ([_RING] if _RING.geom_type == 'Polygon' else list(getattr(_RING, '
         _c9 = list(_t9.exterior.coords)[:3]
         LAYERS.setdefault(9, []).append(((_c9[0][0], _c9[0][1], _ZB), (_c9[1][0], _c9[1][1], _ZB),
                                          (_c9[2][0], _c9[2][1], _ZB), _GD))
+# the coast footprint's own backstop, 2 m down
+_cb = _COAST_FOOT.bounds
+for _tri in (((_cb[0], _cb[1]), (_cb[2], _cb[1]), (_cb[2], _cb[3])),
+             ((_cb[0], _cb[1]), (_cb[2], _cb[3]), (_cb[0], _cb[3]))):
+    LAYERS.setdefault(9, []).append(((_tri[0][0], _tri[0][1], -2.0), (_tri[1][0], _tri[1][1], -2.0),
+                                     (_tri[2][0], _tri[2][1], -2.0), _GD))
 print('backstop ring triangles', len(LAYERS.get(9, [])), flush=True)
+print('coast backstop plane at -2.0 over x -6..2028 y -314.4..-1.4', flush=True)
 
 print('backstop ground plane -3000..5000 m at z -0.05',flush=True)
 json.dump(PROPS_OUT,open(D+'props_fx.json','w'))
