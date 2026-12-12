@@ -47,3 +47,31 @@ The lesson is the one worth keeping: when a surface is hidden, find what is cove
 than lifting the surface. The fix is to remove the covering geometry where the surface lives -
 here, the coast's footprint cut out of the ring as a third hole, with a plane at -2.0 under the
 hole so a missing coast is a drop rather than a void.
+
+## 3. Water: the reflection, not the albedo
+
+Measured 12 December 2026 by the deploy agent on the same camera, three env values:
+
+    env 0.45   the sea is a clean blue band
+    env 0.90   lighter and greyer
+    env 1.10   the far half of the water is the same value as the haze above it and erases itself
+
+**The water env number is 0.45.** Not 1.1, which was the default and which erased the sea.
+
+The lesson is that a water surface in this scene is mostly a mirror of the sky, so its albedo has
+to be saturated enough to survive the reflection, and the reflection has to be turned down enough
+for the albedo to be seen at all. Both halves were needed:
+
+  albedo        WATER_C 0.075/0.150/0.160 -> 0.052/0.196/0.222
+                measured mean vertex colour 0.090/0.180/0.192 -> 0.062/0.235/0.266
+                luminance 0.152 -> 0.200
+
+Do not push the albedo up again. A brighter base washes out again the moment the sky is bright,
+which is why the reflection is the right place to have spent the change.
+
+### The next lever, when the water fills the frame
+
+The tone banding reads as horizontal stripes when the sea is most of the picture. The bands are
+11 m near the shore and 250 m cells beyond 240 m, multiplying 0.88 to 1.12 around the base colour,
+with a surf band at 1.55 for the first 7 m. The next change should be to that banding - fewer,
+wider, lower-contrast bands with the surf term kept - rather than to the albedo.
