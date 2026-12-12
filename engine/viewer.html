@@ -1,0 +1,261 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sarabium engine frame</title>
+<style>html,body{margin:0;padding:0;overflow:hidden;background:#0b0d10}canvas{display:block}</style>
+<script type="importmap">
+{"imports": {"three": "./three.module.js"}}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from './loaders/GLTFLoader.js';
+
+// ---------------------------------------------------------------------------
+// Frame parameters come from the query string so a frame is reproducible:
+//   ex,ey,ez  eye position (frame coords: x east, y north, z up)
+//   tx,ty,tz  target
+//   fov       vertical fov in degrees
+//   w,h       pixel size
+// ---------------------------------------------------------------------------
+const Q = new URLSearchParams(location.search);
+const num = (k, d) => (Q.has(k) ? parseFloat(Q.get(k)) : d);
+const W = num('w', 1400), H = num('h', 800);
+const EYE = new THREE.Vector3(num('ex', -628), num('ey', -8), num('ez', 1.62));
+const TGT = new THREE.Vector3(num('tx', -700), num('ty', -14), num('tz', -0.55));
+const FOV = num('fov', 65);
+const EXPOSURE = num('exposure', 1.2);
+const SUN_AZ = num('sun_az', 265), SUN_EL = num('sun_el', 22);
+
+// Frame constants the generator authored (must match work/fullmap.py).
+const COAST_X = num('coast_x', -625.0);   // waterline
+const WATER_Z = num('water_z', -0.05);
+const BED_RUN = 80.0, BED_DROP = 3.0;
+
+const azr = SUN_AZ * Math.PI / 180, elr = SUN_EL * Math.PI / 180;
+const SUNDIR = new THREE.Vector3(Math.sin(azr) * Math.cos(elr), Math.cos(azr) * Math.cos(elr), Math.sin(elr)).normalize();
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = EXPOSURE;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(FOV, W / H, 0.5, 9000);
+camera.up.set(0, 0, 1);                       // the generator is Z-up; keep the data as-is
+camera.position.copy(EYE);
+camera.lookAt(TGT);
+
+// --- lighting: one directional sun plus sky ambient (GTA V graphics study) ---
+const sun = new THREE.DirectionalLight(0xfff4e0, 3.1);
+sun.position.copy(SUNDIR).multiplyScalar(600).add(TGT);
+sun.target.position.copy(TGT);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+const sc = sun.shadow.camera;
+sc.near = 1; sc.far = 2600; sc.left = -260; sc.right = 260; sc.top = 260; sc.bottom = -260;
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.25;
+scene.add(sun, sun.target);
+const hemi = new THREE.HemisphereLight(0xa9c4e8, 0x6d6455, 1.05);
+scene.add(hemi);
+
+// --- sky: gradient + sun glow + a scattered cloud layer ---------------------
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: {
+    uSun: { value: SUNDIR },
+    uSunCol: { value: new THREE.Vector3(1.0, 0.96, 0.88) },
+    uHor: { value: new THREE.Vector3(0.62, 0.72, 0.85) },
+    uZen: { value: new THREE.Vector3(0.16, 0.34, 0.66) },
+  },
+  vertexShader: `
+    varying vec3 vDir;
+    void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `
+    varying vec3 vDir;
+    uniform vec3 uSun, uSunCol, uHor, uZen;
+    float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+    float vn(vec2 p){
+      vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+      return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
+    }
+    void main(){
+      vec3 d = normalize(vDir);
+      float el = clamp(d.z, 0.0, 1.0);
+      float t = pow(clamp(el/0.55, 0.0, 1.0), 0.65);
+      vec3 col = mix(uHor, uZen, t);
+      float cosang = dot(d, uSun);
+      col += uSunCol * (exp((cosang-1.0)*14.0)*0.22 + exp((cosang-1.0)*6000.0)*1.5);
+      col += vec3(0.10) * exp(-el*9.0);
+      // cloud layer on a plane at unit height
+      if (d.z > 0.035) {
+        vec2 pp = d.xy / max(d.z, 1e-3);
+        float n1 = vn(pp*0.55 + vec2(11.0, 7.0));
+        float n2 = vn(pp*1.70 + vec2(3.0, 5.0));
+        float n3 = vn(pp*4.10 + vec2(23.0, 31.0));
+        float dens = clamp((n1*0.55 + n2*0.30 + n3*0.15 - 0.50)*4.6, 0.0, 1.0);
+        dens *= clamp((d.z-0.04)/0.16, 0.0, 1.0) * 0.95;
+        // lit edge on the sun side: brighten where the cloud is between us and the sun
+        float lit = pow(clamp(cosang*0.5+0.5, 0.0, 1.0), 3.0);
+        vec3 cc = mix(vec3(0.66,0.69,0.74), vec3(1.02,0.99,0.94), 0.35 + 0.65*lit);
+        col = mix(col, cc, dens);
+      }
+      gl_FragColor = vec4(col, 1.0);
+    }`
+});
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(4200, 32, 20), skyMat);
+scene.add(skyDome);
+
+// --- procedural sand tone: grain + wet/dry gradient from surface position ---
+function sandify(mat, base) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed,1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWp;
+        float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+        float vn(vec2 p){
+          vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+          return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float g = (vn(vWp.xy*1.10) - 0.5)*0.16 + (vn(vWp.xy*4.3) - 0.5)*0.07;
+          float d = clamp((vWp.x - (${COAST_X.toFixed(1)})) / 7.0, 0.0, 1.0);
+          float wet = 1.0 - 0.20*pow(1.0-d, 1.5);
+          float dry = 1.0 + 0.07*clamp(((vWp.x - (${COAST_X.toFixed(1)})) - 4.0)/12.0, 0.0, 1.0);
+          diffuseColor.rgb *= clamp((1.0 + g)*wet*dry, 0.35, 2.0);
+        }`);
+  };
+  mat.needsUpdate = true;
+  return mat;
+}
+
+// --- water: absorption over the bed, four wave trains, foam, haze ----------
+const waterMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+  blending: THREE.CustomBlending,
+  blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  uniforms: {
+    uSun: { value: SUNDIR },
+    uSunCol: { value: new THREE.Vector3(1.0, 0.96, 0.88) },
+    uHor: { value: new THREE.Vector3(0.62, 0.72, 0.85) },
+    uZen: { value: new THREE.Vector3(0.16, 0.34, 0.66) },
+    uDeep: { value: new THREE.Vector3(0.075, 0.190, 0.235) },
+    uFog: { value: new THREE.Vector3(0.72, 0.76, 0.82) },
+    uFogNear: { value: 500.0 }, uFogFar: { value: 1700.0 },
+  },
+  vertexShader: `
+    varying vec3 vWp;
+    void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vWp = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+  fragmentShader: `
+    varying vec3 vWp;
+    uniform vec3 uSun, uSunCol, uHor, uZen, uDeep, uFog;
+    uniform float uFogNear, uFogFar;
+    void main(){
+      vec3 wp = vWp;
+      vec3 V = normalize(cameraPosition - wp);
+      // four wave trains, incommensurate: a single offshore wave ribs the surface
+      vec3 n = vec3(0.0, 0.0, 1.0);
+      vec2 w = wp.xy;
+      n.x -= 0.030*6.2832/9.0*0.94*sin(6.2832/9.0*(0.94*w.x+0.34*w.y));
+      n.y -= 0.030*6.2832/9.0*0.34*sin(6.2832/9.0*(0.94*w.x+0.34*w.y));
+      n.x -= 0.018*6.2832/5.2*(-0.42)*sin(6.2832/5.2*(-0.42*w.x+0.91*w.y)+1.7);
+      n.y -= 0.018*6.2832/5.2*0.91*sin(6.2832/5.2*(-0.42*w.x+0.91*w.y)+1.7);
+      n.x -= 0.011*6.2832/3.1*0.62*sin(6.2832/3.1*(0.62*w.x-0.78*w.y)+4.1);
+      n.y -= 0.011*6.2832/3.1*(-0.78)*sin(6.2832/3.1*(0.62*w.x-0.78*w.y)+4.1);
+      n.x -= 0.006*6.2832/1.7*0.15*sin(6.2832/1.7*(0.15*w.x+0.99*w.y)+2.3);
+      n.y -= 0.006*6.2832/1.7*0.99*sin(6.2832/1.7*(0.15*w.x+0.99*w.y)+2.3);
+      n = normalize(n);
+      // water column from the authored bed profile
+      float bed = clamp((${'(-625.0)'} - wp.x)/80.0, 0.0, 1.0) * -3.0;
+      float col_m = max(0.02, ${WATER_Z.toFixed(3)} - bed);
+      float T = exp(-0.55 * col_m);
+      float a = 1.0 - T;
+      vec3 rgb = uDeep * a;
+      // Fresnel against the sky
+      float cosv = clamp(dot(V, n), 0.0, 1.0);
+      float F = (0.02 + 0.98*pow(1.0-cosv, 5.0)) * 0.72;
+      vec3 R = reflect(-V, n);
+      float el = clamp(R.z, 0.0, 1.0);
+      vec3 sky = mix(uHor, uZen, pow(clamp(el/0.55,0.0,1.0), 0.65));
+      float cosang = dot(R, uSun);
+      sky += uSunCol * (exp((cosang-1.0)*16.0)*0.20);
+      rgb += sky * F * a;
+      // sun specular on the wave normal
+      vec3 H = normalize(uSun + V);
+      float spec = pow(max(dot(n, H), 0.0), 90.0) * 1.1;
+      rgb += uSunCol * spec;
+      // foam: broken white edge along the shore
+      float sw = sin(w.y*0.55 + w.x*0.22)*0.5 + sin(w.y*1.7 - w.x*0.61)*0.3;
+      sw += (fract(sin(dot(vec2(w.x*2.6, w.y*2.6), vec2(12.9898,78.233)))*43758.5453) - 0.5)*0.9;
+      float foam = exp(-col_m/0.35)*(0.90 + 0.50*sw) + 0.30*exp(-col_m/1.4)*(0.5+0.5*sw);
+      rgb += vec3(0.88,0.90,0.92) * clamp(foam, 0.0, 1.0);
+      // aerial perspective over water: the sea lightens toward the horizon
+      float dist = length(cameraPosition - wp);
+      float fz = clamp((dist - uFogNear*0.25)/max(1.0,(uFogFar-uFogNear)*0.55), 0.0, 1.0);
+      rgb = mix(rgb, uFog, fz);
+      a = mix(a, 1.0, fz);
+      gl_FragColor = vec4(rgb, a);
+    }`
+});
+
+// --- load the blockout -----------------------------------------------------
+const loader = new GLTFLoader();
+loader.load('../work/full_blockout.glb', (gltf) => {
+  const root = gltf.scene;
+  let prims = 0, tris = 0, sandMats = 0, waterMats = 0;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const geos = o.geometry.groups && o.geometry.groups.length && Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+      prims++;
+      const c = m.color ? m.color.clone() : new THREE.Color(0.5, 0.5, 0.5);
+      // glTF base colours are linear; three's Color from the loader is already linear
+      const isWater = Math.abs(c.r - 0.12) < 0.02 && Math.abs(c.g - 0.29) < 0.02;
+      const isSand = Math.abs(c.r - 0.694) < 0.02 && Math.abs(c.g - 0.554) < 0.02;
+      let mat;
+      if (isWater) { mat = waterMat; waterMats++; }
+      else if (isSand) {
+        mat = sandify(new THREE.MeshStandardMaterial({ color: c, roughness: 0.97, metalness: 0.0, flatShading: true }), c);
+        sandMats++;
+      } else {
+        mat = new THREE.MeshStandardMaterial({ color: c, roughness: 0.94, metalness: 0.0, flatShading: true });
+      }
+      const mesh = new THREE.Mesh(o.geometry, mat);
+      if (o.geometry.index) tris += o.geometry.index.count / 3;
+      mesh.castShadow = !isWater; mesh.receiveShadow = !isWater;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+    }
+  });
+  console.log('LOADED prims=' + prims + ' sand=' + sandMats + ' water=' + waterMats);
+
+  let frames = 0;
+  function tick() {
+    renderer.render(scene, camera);
+    frames++;
+    if (frames === 4) {
+      const info = renderer.info.render;
+      console.log('READY calls=' + info.calls + ' tris=' + info.triangles + ' frames=' + frames);
+      document.title = 'READY calls=' + info.calls + ' tris=' + info.triangles;
+      window.__READY__ = true;
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+}, undefined, (e) => { console.log('LOAD ERROR ' + (e && e.stack ? e.stack : e)); document.title = 'LOAD ERROR'; });
+</script>
+</body>
+</html>

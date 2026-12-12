@@ -741,13 +741,18 @@ def write_glb(path, P, N, C, ALPHA):
     # material list from the colours actually present in the build, not from the
     # fixed palette: the ground tone variation adds colours the palette does not list,
     # and a fixed list fails the export for the mesh that uses them.
+    # group by QUANTISED colour: the tone jitter makes hundreds of near-identical colours,
+    # and one material per colour would be one draw call per colour. Quantising to 1/40
+    # keeps the tone variation and keeps the draw call count small.
+    def _q(c):
+        return tuple(min(1.0, max(0.0, round(float(x) * 40.0) / 40.0)) for x in c)
     seen = {}
     for t in V:
-        seen.setdefault(tuple(round(c, 3) for c in t[3]), len(seen))
+        seen.setdefault(_q(t[3]), len(seen))
     COLS_used = [None] * len(seen)
     for c, gi in seen.items():
         COLS_used[gi] = c
-    cidx = np.array([seen[tuple(round(c, 3) for c in t[3])] for t in V], np.int32)
+    cidx = np.array([seen[_q(t[3])] for t in V], np.int32)
     groups = []
     for gi, col in enumerate(COLS_used):
         sel = np.where(cidx == gi)[0]
@@ -778,9 +783,13 @@ def write_glb(path, P, N, C, ALPHA):
         a3 = push(tri.astype(np.uint32), 34963, 'SCALAR', 5125, tri.size)
         prims.append({'attributes': {'POSITION': a1}, 'indices': a3, 'material': len(prims)})
     bin_blob = b''.join(bin_parts)
-    mats = [{'pbrMetallicRoughness': {'baseColorFactor': [c[0], c[1], c[2], 1.0],
+    # one material per GROUP, not per palette entry: the primitives index materials by
+    # group number, and the old list of palette colours left most primitive indices pointing
+    # past the end of the material array, which makes the file invalid for any conformant
+    # loader (three.js refused it: "Cannot read properties of undefined (reading 'extensions')").
+    mats = [{'pbrMetallicRoughness': {'baseColorFactor': [g[0][0], g[0][1], g[0][2], 1.0],
                                       'metallicFactor': 0.0, 'roughnessFactor': 1.0},
-             'doubleSided': True, 'name': 'grey%d' % i} for i, c in enumerate(COLS)]
+             'doubleSided': True, 'name': 'c%03d' % i} for i, g in enumerate(groups)]
     gltf = {'asset': {'version': '2.0', 'generator': 'sarabium fullmap'},
             'scene': 0, 'scenes': [{'nodes': [0]}],
             'nodes': [{'mesh': 0, 'name': 'blockout'}],
