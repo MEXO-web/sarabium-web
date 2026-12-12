@@ -108,9 +108,18 @@ def sand_c(x, z):
     return tuple((SAND_DRY[i] * (1 - wet) + SAND_WET[i] * wet) * k for i in range(3))
 
 
+# The town ground at the south edge, measured off the served map: mean vertex colour
+# (115, 108, 90) of 255, i.e. 0.451 0.425 0.352. The coast footway starts on that colour at
+# the seam and reaches the pavement colour over its 3 m, so the seam is a kerb step and not a
+# tone jump. Two colours meeting at a hard line is what Main flagged as a slab edge.
+TOWN_GROUND = (0.451, 0.425, 0.352)
+
+
 def pave_c(x, z):
     k = 0.94 + 0.12 * hash01(math.floor(x / 3.1), math.floor(z / 3.1), 1.3)
-    return tuple(c * k for c in PAVE)
+    t = min(1.0, max(0.0, (z - Z_TOWN) / FOOT))
+    t = t * t * (3 - 2 * t)
+    return tuple((TOWN_GROUND[i] * (1 - t) + PAVE[i] * t) * k for i in range(3))
 
 
 def road_c(x, z):
