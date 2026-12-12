@@ -121,6 +121,23 @@ It will be the first thing anyone notices the first time an aerial is shot out o
 build. Fix it in the ground plane's extent or by fading the ground into the fog colour before
 its edge, not by moving the camera.
 
+## A material used by geometry but never given a colour (12 December, 04:50)
+
+Street_132 shipped crates, sand bags and tyres that rendered as plain grey boxes. Five
+materials - `pr_crate`, `pr_metal`, `pr_rust`, `pr_sand`, `pr_tyre` - all carried the same
+placeholder: baseColorFactor [0.6, 0.6, 0.6, 1], no baseColorTexture, roughness 0.8,
+metalness 0. They were used by the block but defined properly only in a separate props file,
+so the block got the placeholder. Street_134 gives each one its own colour and roughness.
+
+The test is a file test, on the GLB: list every material with no baseColorTexture whose
+baseColorFactor is the same flat neutral grey as another material. On Street_132 that is five
+materials sharing 0.60 grey; on Street_134 it is zero.
+
+Do not run this test on the rendered frame. look.js multiplies material colours - road gain,
+pavement gain, wall gains, kerb - so by the time the scene is built a placeholder is no longer
+any particular grey. A frame-level check for 0.8 grey returns zero on a bad build: I ran it on
+132 and on 134 and both came back clean while 132 was full of grey boxes.
+
 ## Cameras land inside buildings
 
 A position picked from coordinates alone is inside a block roughly half the time, and the
