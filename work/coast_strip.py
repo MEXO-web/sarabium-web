@@ -334,6 +334,58 @@ def main():
         _umb_x += _r.uniform(14.0, 22.0)
     print('beach umbrellas %d' % _numb)
 
+    # --- more furniture: towels, bins, a lifeguard chair ------------------------------------
+    def _box(L, cx, cy, cz, sx, sy, sz, col, rot=0.0):
+        c, sn = math.cos(rot), math.sin(rot)
+        pts = []
+        for dz in (-sz / 2.0, sz / 2.0):
+            for dx in (-sx / 2.0, sx / 2.0):
+                for dy in (0.0, sy):
+                    pts.append((cx + dx * c - dz * sn, cy + dy, cz + dx * sn + dz * c))
+        b = len(L['v'])
+        L['v'].extend(pts)
+        L['c'].extend([col] * len(pts))
+        for a, bb, cc, dd in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6),
+                              (0, 2, 6, 4), (1, 5, 7, 3)):
+            L['i'].extend((b + a, b + bb, b + dd, b + a, b + dd, b + cc))
+
+    def _quad(L, x, z, w, d, col, rot=0.0, lift=0.015):
+        c, sn = math.cos(rot), math.sin(rot)
+        y0 = sand_y(x, z) + lift
+        b = len(L['v'])
+        for dx, dz in ((-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2)):
+            L['v'].append((x + dx * c - dz * sn, y0, z + dx * sn + dz * c))
+            L['c'].append(col)
+        L['i'].extend((b, b + 1, b + 2, b, b + 2, b + 3))
+
+    _TOWEL = [(0.72, 0.20, 0.18), (0.20, 0.34, 0.62), (0.80, 0.68, 0.30),
+              (0.30, 0.55, 0.40), (0.70, 0.45, 0.65)]
+    Lp = layer('street_props_beach')
+    _ntow = 0
+    for _i in range(52):
+        _tx = _r.uniform(30.0, X1 - 30.0)
+        _tz = _r.uniform(Z_BOARD1 + 1.5, Z_BOARD1 + 20.0)
+        _quad(Lp, _tx, _tz, 1.05, 2.0, _TOWEL[_r.randrange(5)], _r.uniform(0, 3.14))
+        _ntow += 1
+    _bin_c = (0.24, 0.28, 0.22)
+    _nb = 0
+    for _bx in range(60, int(X1) - 60, 120):
+        _bz = Z_BOARD1 + 0.9
+        _box(Lp, float(_bx), sand_y(float(_bx), _bz), _bz, 0.55, 0.95, 0.55, _bin_c, 0.0)
+        _nb += 1
+    _lg = (0.86, 0.84, 0.78)
+    _nl = 0
+    for _lx in (330.0, 1010.0, 1690.0):
+        _lz = Z_BOARD1 + 12.0
+        _ly = sand_y(_lx, _lz)
+        for _dx in (-0.55, 0.55):
+            for _dz in (-0.55, 0.55):
+                _box(Lp, _lx + _dx, _ly, _lz + _dz, 0.10, 1.65, 0.10, _lg, 0.0)
+        _box(Lp, _lx, _ly + 1.65, _lz, 1.30, 0.10, 1.30, _lg, 0.0)
+        _box(Lp, _lx, _ly + 1.75, _lz - 0.60, 1.30, 0.85, 0.10, _lg, 0.0)
+        _nl += 1
+    print('beach furniture: %d towels, %d bins, %d lifeguard chairs' % (_ntow, _nb, _nl))
+
     # --- GLB -------------------------------------------------------------------------------
     blob = bytearray()
     views, accs, meshes, nodes = [], [], [], []
