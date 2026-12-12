@@ -108,7 +108,7 @@ const skyMat = new THREE.ShaderMaterial({
       float cosang = dot(d, uSun);
       // a low sun sits in a warm, diffuse glow; a hard white disc at 13 degrees reads as a
       // headlight, so the disc is dimmer and the bloom around it is wider
-      col += uSunCol * (exp((cosang-1.0)*9.0)*0.34 + exp((cosang-1.0)*2600.0)*0.85);
+      col += uSunCol * (exp((cosang-1.0)*9.0)*0.30 + exp((cosang-1.0)*900.0)*0.42);
       col += vec3(0.10) * exp(-el*9.0);
       // haze band: the sky softens into the sea instead of cutting into it
       col = mix(uHor * 1.04, col, smoothstep(0.0, 0.085, el));
@@ -189,15 +189,31 @@ function sandify(mat, base) {
           // other, perturbed into view space.
           // Small, and only near the camera: at 0.62 m wavelength a full-strength perturbation
           // turns the beach into a ploughed field and aliases into moire past ~40 m.
-          float fade = 1.0 - smoothstep(18.0, 60.0, distance(vWp, cameraPosition));
+          // Ripples live only in the near foreground. Past ~30 m at a beach camera's height the
+          // 0.38 m field is under-sampled and stops reading as sand: it rules the beach with
+          // parallel stripes. Keep them close, and drop them as the view goes grazing.
+          float fade = 1.0 - smoothstep(10.0, 30.0, distance(vWp, cameraPosition));
+          // At a shallow view angle a 0.38 m ripple field is under-sampled and stops reading
+          // as sand: it rules the beach with parallel stripes like a lathe. Drop it as the
+          // view goes grazing, before it becomes corrugation.
+          vec3 vdir = normalize(cameraPosition - vWp);
+          fade *= smoothstep(0.10, 0.45, abs(vdir.z));
+          // and warp the phase, so the crests wander and branch instead of running dead straight
+          float wq = 0.55*sin(vWp.x*0.19 + vWp.y*0.11) + 0.28*sin(vWp.x*0.071 - vWp.y*0.233 + 2.1);
           float k1 = 6.2832/0.38;
-          float r1 = cos(k1*(vWp.x*0.92 + vWp.y*0.39));
+          float r1 = cos(k1*(vWp.x*0.92 + vWp.y*0.39) + wq*2.6);
           float k2 = 6.2832/0.93;
-          float r2 = cos(k2*(vWp.x*0.55 - vWp.y*0.83) + 1.1);
-          float amp = 0.0045;
+          float r2 = cos(k2*(vWp.x*0.55 - vWp.y*0.83) + 1.1 + wq*1.3);
+          float amp = 0.0012;
           vec3 rip = vec3(-amp*k1*0.92*r1 - amp*0.5*k2*0.55*r2,
                           -amp*k1*0.39*r1 + amp*0.5*k2*0.83*r2, 0.0);
-          normal = normalize(normal + (viewMatrix * vec4(rip, 0.0)).xyz * fade * 1.0);
+          // The beach is built as 10 m rows. Flat shading gives every row its own facet, so at a
+          // grazing angle the sand reads as a venetian blind. Replace the facet normal with the
+          // authored section slope: smooth by construction, and it does not depend on the mesh
+          // carrying vertex normals (it does not - smooth shading alone renders it black).
+          float bedm = 1.0 - smoothstep(-30.0, 0.0, vWp.x - (${COAST_X.toFixed(1)}));
+          vec3 wn = normalize(mix(vec3(0.00425, 0.0, 1.0), vec3(-0.0369, 0.0, 1.0), bedm));
+          normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz + (viewMatrix * vec4(rip, 0.0)).xyz * fade);
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         {
@@ -209,12 +225,19 @@ function sandify(mat, base) {
           // triplanar-free but distance independent: every octave is world-space metres, so a
           // metre of sand is the same metre at 2 m and at 200 m. The dune octave at 22 m gives
           // the surface shape at scale instead of only noise on a plane.
+          // The fine octaves are 0.6 m, 0.15 m and 5 cm features. At a beach camera's height the
+          // surface is seen at a few degrees, and unfiltered value noise at those frequencies
+          // aliases into wide parallel stripes - the corrugation that reads as a ploughed field
+          // even when the surface normal is smooth. Fade them with distance, keep the dunes.
+          float nearf = 1.0 - smoothstep(6.0, 20.0, distance(vWp, cameraPosition));
+          float midf  = 1.0 - smoothstep(20.0, 55.0, distance(vWp, cameraPosition));
           float dune = vn(vWp.xy*0.045) - 0.5;
           float g = dune*0.16
-                  + (vn(vWp.xy*0.34) - 0.5)*0.10
-                  + (vn(vWp.xy*1.60) - 0.5)*0.06
-                  + (vn(vWp.xy*6.50) - 0.5)*0.055
-                  + (vn(vWp.xy*21.0) - 0.5)*0.040;
+                  + (vn(vWp.xy*0.34) - 0.5)*0.10*midf
+                  + (vn(vWp.xy*1.60) - 0.5)*0.06*nearf
+                  + (vn(vWp.xy*6.50) - 0.5)*0.030*nearf;
+          // 5 cm value noise dropped: at this camera height its lattice rows are the stripes.
+          // Nothing at that scale survives the view angle, so it was only adding moire.
           float d = clamp((vWp.x - (${COAST_X.toFixed(1)})) / 7.0, 0.0, 1.0);
           // crisper wet edge: dry sand starts within a metre of the 7 m line
           float w = smoothstep(0.86, 1.0, d);
@@ -250,6 +273,14 @@ const waterMat = new THREE.ShaderMaterial({
     varying vec3 vWp;
     uniform vec3 uSun, uSunCol, uHor, uZen, uDeep, uFog;
     uniform float uFogNear, uFogFar;
+    // value noise, local to this shader: the crest patch mask needs it, and a function
+    // defined in another material's shader is not in scope here (that is what broke the
+    // whole water program and drew sand where the sea should be).
+    float h21(vec2 p){ p = fract(p*0.3183099 + vec2(0.1,0.2)); p *= 17.0; return fract(p.x*p.y*(p.x+p.y)); }
+    float vn(vec2 p){
+      vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+      return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
+    }
     void main(){
       vec3 wp = vWp;
       vec3 V = normalize(cameraPosition - wp);
@@ -269,7 +300,7 @@ const waterMat = new THREE.ShaderMaterial({
       float hgt = 0.030*cos(6.2832/9.0*(0.94*w.x+0.34*w.y))
                 + 0.018*cos(6.2832/5.2*(-0.42*w.x+0.91*w.y)+1.7)
                 + 0.011*cos(6.2832/3.1*(0.62*w.x-0.78*w.y)+4.1);
-      float bed = clamp((${'(-625.0)'} - wp.x)/80.0, 0.0, 1.0) * -3.0;
+      float bed = clamp((${'('+COAST_X.toFixed(1)+')'} - wp.x)/80.0, 0.0, 1.0) * -3.0;
       float col_m = max(0.02, ${WATER_Z.toFixed(3)} - bed);
       float T = exp(-0.55 * col_m);
       float a = 1.0 - T;

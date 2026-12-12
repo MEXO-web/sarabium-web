@@ -435,3 +435,22 @@ its direction through the whole pipeline; a magnitude plus a later guess is the 
   Check the drawn-triangle count against the build count before diagnosing a hole.
 - Tile grids must divide their range exactly. A grid that overshoots its end plane
   puts two surfaces at the same z, which reads as a sawtooth at grazing angles.
+
+## Shader faults that cost a frame (recorded so they do not recur)
+
+- **The water shader silently failed to compile and the sea was drawn as sand.** The breaking-crest
+  line called `vn()`, a noise helper defined only inside the sand material's shader. A ShaderMaterial
+  whose fragment program fails to link draws nothing at all, and the sand bed underneath it is what
+  you see, so the frame looks like a beach with no sea rather than like a broken shader. Symptom:
+  sand to the horizon plus a bright specular streak (the sky glow) where the water should be. Always
+  read the page console for `THREE.WebGLProgram: Shader Error` before believing a frame; `shoot.mjs`
+  prints it as `PAGE:`. Any helper used in two shaders must be defined in each.
+- **A normal perturbation is a slope, not an amplitude.** 0.03 m of ripple height at a 0.62 m
+  wavelength is a ~40 percent slope, which is a furrow: it turned forty metres of beach into a
+  ploughed field. Sand ripples belong at 0.001-0.005 of slope.
+- **Unfiltered high-frequency surface detail aliases into stripes at grazing angles.** At a beach
+  camera's height the surface is seen at a few degrees; value noise at 5 cm and 15 cm, and ripple
+  normals at 0.38 m, all alias into wide parallel bands that read as corrugation. Fade every octave
+  by distance and by view angle, and drop anything the view cannot resolve.
+- **`flatShading: false` renders the sand black** because the exported geometry carries no shared
+  vertex normals. Give the surface an analytic normal (the authored section slope) instead.
