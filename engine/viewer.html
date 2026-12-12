@@ -398,10 +398,10 @@ loader.load('../work/full_blockout.glb', (gltf) => {
   // The frontage the camera actually sees is this asset, instanced at ground level in rhythm,
   // with the generated block sitting above and behind it.
   if (num('shop', 1) > 0.5) {
-    const SX = num('shop_x', -575.6), SP = num('shop_pitch', 7.2);
+    const SX = num('shop_x', -577.45), SP = num('shop_pitch', 4.0);
     const SY = num('shop_y', -120.0), SN = num('shop_n', 10);
     window.__ASSETPENDING__ = true;
-    loader.load('../assets/shopfront.glb', (g) => {
+    loader.load('../assets/bay_A.glb', (g) => {
       const bb = new THREE.Box3().setFromObject(g.scene);
       const cc = bb.getCenter(new THREE.Vector3());
       g.scene.position.set(-cc.x, -bb.min.y, -cc.z);   // centred on x/z, sitting on z=0
@@ -426,7 +426,39 @@ loader.load('../work/full_blockout.glb', (gltf) => {
         outer.add(inner);
         outer.position.set(SX, SY + (i - (SN - 1) / 2) * SP, 0.0);
         scene.add(outer);
+        // signboard band across the top of the bay: a real shopfront has one, and it closes the
+        // gap between the shopfront's 3.24 m top edge and the generated wall above it.
+
       }
+      // upper-floor windows: the same asset-and-instance trick as the shopfronts. A surround
+      // standing proud of the wall and a dark pane recessed behind it, in a grid over the bays.
+      // Two instanced meshes, so the whole frontage is two draw calls.
+      const NW = 2, NS = 3, WZ0 = 4.20, WST = 3.60;
+      const paneGeo  = new THREE.BoxGeometry(0.14, 1.10, 1.45);
+      const frameGeo = new THREE.BoxGeometry(0.12, 1.36, 1.72);
+      const paneMat  = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.040, 0.050, 0.062), roughness: 0.30, metalness: 0.0 });
+      const frameMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.640, 0.620, 0.575), roughness: 0.93, metalness: 0.0 });
+      const nWin = SN * NW * NS;
+      const iP = new THREE.InstancedMesh(paneGeo, paneMat, nWin);
+      const iF = new THREE.InstancedMesh(frameGeo, frameMat, nWin);
+      const MX = new THREE.Matrix4(); let kk = 0;
+      for (let i = 0; i < SN; i++) {
+        const y0 = SY + (i - (SN - 1) / 2) * SP;
+        for (let st = 0; st < NS; st++) {
+          for (let c = 0; c < NW; c++) {
+            const yy = y0 + (c - (NW - 1) / 2) * (SP / NW);
+            const zz = WZ0 + st * WST + 0.90;
+            // the surround is a solid box, not a ring: it must sit BEHIND the pane, or its own
+            // face covers the glass and every window reads as a pale blank panel.
+            MX.makeTranslation(SX - 0.18 + 0.03, yy, zz); iF.setMatrixAt(kk, MX);
+            MX.makeTranslation(SX - 0.18 - 0.04, yy, zz); iP.setMatrixAt(kk, MX);
+            kk++;
+          }
+        }
+      }
+      iP.instanceMatrix.needsUpdate = true; iF.instanceMatrix.needsUpdate = true;
+      scene.add(iF); scene.add(iP);
+      console.log('WINDOWS ' + nWin);
       console.log('SHOPFRONTS ' + SN + ' x=' + SX + ' y0=' + SY + ' pitch=' + SP);
       window.__ASSETPENDING__ = false;
     }, undefined, (e) => { console.log('SHOPFAIL ' + (e && e.message)); window.__ASSETPENDING__ = false; });
