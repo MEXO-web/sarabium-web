@@ -95,17 +95,25 @@ const skyMat = new THREE.ShaderMaterial({
       float cosang = dot(d, uSun);
       col += uSunCol * (exp((cosang-1.0)*14.0)*0.22 + exp((cosang-1.0)*6000.0)*1.5);
       col += vec3(0.10) * exp(-el*9.0);
+      // haze band: the sky softens into the sea instead of cutting into it
+      col = mix(uHor * 1.04, col, smoothstep(0.0, 0.085, el));
       // cloud layer on a plane at unit height
       if (d.z > 0.035) {
         vec2 pp = d.xy / max(d.z, 1e-3);
-        float n1 = vn(pp*0.55 + vec2(11.0, 7.0));
-        float n2 = vn(pp*1.70 + vec2(3.0, 5.0));
-        float n3 = vn(pp*4.10 + vec2(23.0, 31.0));
-        float dens = clamp((n1*0.55 + n2*0.30 + n3*0.15 - 0.50)*4.6, 0.0, 1.0);
+        float n1 = vn(pp*0.42 + vec2(11.0, 7.0));
+        float n2 = vn(pp*1.10 + vec2(3.0, 5.0));
+        float n3 = vn(pp*2.60 + vec2(23.0, 31.0));
+        float n4 = vn(pp*6.50 + vec2(7.0, 19.0));
+        float nn = n1*0.48 + n2*0.28 + n3*0.16 + n4*0.08;
+        // cumulus: a hard shoulder, not a wash
+        float dens = smoothstep(0.50, 0.62, nn);
+        // lit rim where the cloud is thin and faces the sun
+        float rim = smoothstep(0.50, 0.545, nn) * (1.0 - smoothstep(0.56, 0.66, nn));
         dens *= clamp((d.z-0.04)/0.16, 0.0, 1.0) * 0.95;
         // lit edge on the sun side: brighten where the cloud is between us and the sun
-        float lit = pow(clamp(cosang*0.5+0.5, 0.0, 1.0), 3.0);
-        vec3 cc = mix(vec3(0.66,0.69,0.74), vec3(1.02,0.99,0.94), 0.35 + 0.65*lit);
+        float lit = pow(clamp(cosang*0.5+0.5, 0.0, 1.0), 2.2);
+        vec3 cc = mix(vec3(0.60,0.64,0.72), vec3(1.05,1.01,0.95), 0.25 + 0.75*lit);
+        cc = mix(cc, vec3(1.10,1.06,0.98), clamp(rim*1.8, 0.0, 1.0));
         col = mix(col, cc, dens);
       }
       gl_FragColor = vec4(col, 1.0);
@@ -119,7 +127,7 @@ function sandify(mat, base) {
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed,1.0)).xyz;');
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWp = (modelMatrix * vec4(transformed,1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vWp;
@@ -128,14 +136,16 @@ function sandify(mat, base) {
           vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
           return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
         }`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
+      .replace('#include <dithering_fragment>', `
         {
-          float g = (vn(vWp.xy*1.10) - 0.5)*0.16 + (vn(vWp.xy*4.3) - 0.5)*0.07;
+          float g = (vn(vWp.xy*0.55) - 0.5)*0.15 + (vn(vWp.xy*2.6) - 0.5)*0.07
+                  + (vn(vWp.xy*11.0) - 0.5)*0.04;
           float d = clamp((vWp.x - (${COAST_X.toFixed(1)})) / 7.0, 0.0, 1.0);
-          float wet = 1.0 - 0.20*pow(1.0-d, 1.5);
+          float wet = 1.0 - 0.22*pow(1.0-d, 1.6);
           float dry = 1.0 + 0.07*clamp(((vWp.x - (${COAST_X.toFixed(1)})) - 4.0)/12.0, 0.0, 1.0);
-          diffuseColor.rgb *= clamp((1.0 + g)*wet*dry, 0.35, 2.0);
-        }`);
+          gl_FragColor.rgb *= clamp((1.0 + g)*wet*dry, 0.30, 2.0);
+        }
+        #include <dithering_fragment>`);
   };
   mat.needsUpdate = true;
   return mat;
@@ -153,7 +163,7 @@ const waterMat = new THREE.ShaderMaterial({
     uHor: { value: new THREE.Vector3(0.62, 0.72, 0.85) },
     uZen: { value: new THREE.Vector3(0.16, 0.34, 0.66) },
     uDeep: { value: new THREE.Vector3(0.075, 0.190, 0.235) },
-    uFog: { value: new THREE.Vector3(0.72, 0.76, 0.82) },
+    uFog: { value: new THREE.Vector3(0.62, 0.72, 0.85) },
     uFogNear: { value: 500.0 }, uFogFar: { value: 1700.0 },
   },
   vertexShader: `
@@ -178,7 +188,10 @@ const waterMat = new THREE.ShaderMaterial({
       n.x -= 0.006*6.2832/1.7*0.15*sin(6.2832/1.7*(0.15*w.x+0.99*w.y)+2.3);
       n.y -= 0.006*6.2832/1.7*0.99*sin(6.2832/1.7*(0.15*w.x+0.99*w.y)+2.3);
       n = normalize(n);
-      // water column from the authored bed profile
+      // wave height (for crests) and the water column from the authored bed profile
+      float hgt = 0.030*cos(6.2832/9.0*(0.94*w.x+0.34*w.y))
+                + 0.018*cos(6.2832/5.2*(-0.42*w.x+0.91*w.y)+1.7)
+                + 0.011*cos(6.2832/3.1*(0.62*w.x-0.78*w.y)+4.1);
       float bed = clamp((${'(-625.0)'} - wp.x)/80.0, 0.0, 1.0) * -3.0;
       float col_m = max(0.02, ${WATER_Z.toFixed(3)} - bed);
       float T = exp(-0.55 * col_m);
@@ -186,7 +199,7 @@ const waterMat = new THREE.ShaderMaterial({
       vec3 rgb = uDeep * a;
       // Fresnel against the sky
       float cosv = clamp(dot(V, n), 0.0, 1.0);
-      float F = (0.02 + 0.98*pow(1.0-cosv, 5.0)) * 0.72;
+      float F = (0.02 + 0.98*pow(1.0-cosv, 5.0)) * 0.42;
       vec3 R = reflect(-V, n);
       float el = clamp(R.z, 0.0, 1.0);
       vec3 sky = mix(uHor, uZen, pow(clamp(el/0.55,0.0,1.0), 0.65));
@@ -197,14 +210,18 @@ const waterMat = new THREE.ShaderMaterial({
       vec3 H = normalize(uSun + V);
       float spec = pow(max(dot(n, H), 0.0), 90.0) * 1.1;
       rgb += uSunCol * spec;
+      // shallow water reads turquoise: tint peaks where the column is thin, and light the crests
+      vec3 shallow = vec3(0.055, 0.330, 0.360);
+      rgb += shallow * (a * (1.0 - a)) * 3.4 * exp(-col_m/1.1);
+      rgb += vec3(0.42, 0.62, 0.66) * clamp(hgt * 14.0, 0.0, 1.0) * 0.10 * a;
       // foam: broken white edge along the shore
       float sw = sin(w.y*0.55 + w.x*0.22)*0.5 + sin(w.y*1.7 - w.x*0.61)*0.3;
       sw += (fract(sin(dot(vec2(w.x*2.6, w.y*2.6), vec2(12.9898,78.233)))*43758.5453) - 0.5)*0.9;
-      float foam = exp(-col_m/0.35)*(0.90 + 0.50*sw) + 0.30*exp(-col_m/1.4)*(0.5+0.5*sw);
+      float foam = exp(-col_m/0.35)*(0.55 + 0.75*sw) + 0.26*exp(-col_m/1.4)*(0.45+0.55*sw);
       rgb += vec3(0.88,0.90,0.92) * clamp(foam, 0.0, 1.0);
       // aerial perspective over water: the sea lightens toward the horizon
       float dist = length(cameraPosition - wp);
-      float fz = clamp((dist - uFogNear*0.25)/max(1.0,(uFogFar-uFogNear)*0.55), 0.0, 1.0);
+      float fz = clamp((dist - 140.0)/620.0, 0.0, 1.0) * 0.90;
       rgb = mix(rgb, uFog, fz);
       a = mix(a, 1.0, fz);
       gl_FragColor = vec4(rgb, a);
@@ -241,6 +258,13 @@ loader.load('../work/full_blockout.glb', (gltf) => {
     }
   });
   console.log('LOADED prims=' + prims + ' sand=' + sandMats + ' water=' + waterMats);
+
+  // open sea: the authored water plane ends at the tile edge, which is only ~870 m from the
+  // shore and reads as a hard horizon line. This plane carries the same shader out to 7 km.
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), waterMat);
+  sea.position.set(COAST_X - 7000, 0, WATER_Z + 0.02);
+  sea.frustumCulled = false;
+  scene.add(sea);
 
   let frames = 0;
   function tick() {
