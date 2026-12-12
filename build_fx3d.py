@@ -2116,7 +2116,7 @@ _RING = _BOX9(-3000.0, -3000.0, 5000.0, 5000.0).difference(_BOX9(_RX0, _RY0, _RX
 # The hole gets its own backstop, a plain plane at -2.0 under the footprint, so a coast that has
 # not loaded yet or has failed is a two metre drop onto a flat plane rather than a hole in the
 # world - the same safety the ring gives everywhere else.
-_COAST_FOOT = _BOX9(-6.0, -314.4, 2028.0, -1.4)
+_COAST_FOOT = _BOX9(-6.0, -5074.4, 2028.0, -1.4)
 _RING = _RING.difference(_COAST_FOOT)
 try:
     _WT = [Polygon([(t[0][0], t[0][1]), (t[1][0], t[1][1]), (t[2][0], t[2][1])])
@@ -2135,10 +2135,12 @@ for _poly in ([_RING] if _RING.geom_type == 'Polygon' else list(getattr(_RING, '
 _cb = _COAST_FOOT.bounds
 for _tri in (((_cb[0], _cb[1]), (_cb[2], _cb[1]), (_cb[2], _cb[3])),
              ((_cb[0], _cb[1]), (_cb[2], _cb[3]), (_cb[0], _cb[3]))):
+    # Sea colour, not earth: this plane is what shows if the coast fails to load, and beyond the
+    # water's far edge it should read as water rather than as the field the sea was laid on.
     LAYERS.setdefault(9, []).append(((_tri[0][0], _tri[0][1], -2.0), (_tri[1][0], _tri[1][1], -2.0),
-                                     (_tri[2][0], _tri[2][1], -2.0), _GD))
+                                     (_tri[2][0], _tri[2][1], -2.0), (0.072, 0.144, 0.154)))
 print('backstop ring triangles', len(LAYERS.get(9, [])), flush=True)
-print('coast backstop plane at -2.0 over x -6..2028 y -314.4..-1.4', flush=True)
+print('coast backstop plane at -2.0 over x %.1f..%.1f y %.1f..%.1f' % _cb, flush=True)
 
 print('backstop ground plane -3000..5000 m at z -0.05',flush=True)
 json.dump(PROPS_OUT,open(D+'props_fx.json','w'))

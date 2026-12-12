@@ -107,8 +107,8 @@ SAND_FLIGHTS = [
 ]
 ESP_FLIGHTS = [(a + b) / 2.0 for a, b in MOUTH_SPANS]
 
-SAND_DRY = (0.560, 0.500, 0.395)
-SAND_WET = (0.395, 0.360, 0.300)
+SAND_DRY = (0.680, 0.545, 0.330)
+SAND_WET = (0.470, 0.375, 0.245)
 PAVE = (0.331, 0.254, 0.133)
 KERB_C = (0.331, 0.290, 0.232)
 ROAD_C = (0.295, 0.288, 0.278)
@@ -441,8 +441,13 @@ def main():
             k *= 1.18
         return tuple(min(1.0, c * k) for c in WATER_C)
 
+    # The sea runs to 2 km, not to 314 m. At 314 m the -2.0 backstop took over and the frame read
+    # as a teal band laid across a field: sand, a strip of water, then earth to the horizon. The
+    # far water is one flat tone on 60 m cells, because 11 m bands at 2 km alias into noise.
     grid('water_coast', X0, X1, Z_SAND1, Z_SAND1 + 40.0, water_y, water_c, 6.0)
     grid('water_coast', X0, X1, Z_SAND1 + 40.0, Z_SAND1 + 240.0, water_y, water_c, 24.0)
+    grid('water_coast', X0, X1, Z_SAND1 + 240.0, Z_SAND1 + 5000.0, water_y,
+         const(WATER_C, tuple(c * 0.96 for c in WATER_C))[1], 250.0)
     # The shore edge: a skirt from the water surface down past the backstop ring, so the sea is
     # a body of water with an edge and not a sheet lying on the ground. Both windings, because a
     # vertical face's facing is not promised by the renderer.
@@ -475,9 +480,14 @@ def main():
     import random as _rnd
     _r = _rnd.Random(20261212)
     _UMB = [(0.62, 0.60, 0.55), (0.72, 0.62, 0.44), (0.58, 0.50, 0.42)]
-    _CAN = [((0.760, 0.700, 0.560), (0.560, 0.180, 0.150)),
-            ((0.720, 0.660, 0.520), (0.180, 0.300, 0.420)),
-            ((0.780, 0.740, 0.640), (0.640, 0.520, 0.180))]
+    # Bigger and coloured. A 2.7 m canopy on a 9 cm pole is a pin at thirty metres, and a pale
+    # one vanishes against sand: the umbrella is the thing that says beach from far away, so it
+    # has to carry colour at the distance the camera actually sees it from.
+    _CAN = [((0.780, 0.240, 0.180), (0.900, 0.560, 0.180)),
+            ((0.180, 0.330, 0.620), (0.780, 0.800, 0.820)),
+            ((0.180, 0.480, 0.400), (0.900, 0.780, 0.320)),
+            ((0.720, 0.300, 0.420), (0.880, 0.850, 0.780)),
+            ((0.850, 0.640, 0.240), (0.320, 0.360, 0.560))]
     _numb = 0
     _umb_x = 40.0
     while _umb_x < X1 - 40.0:
@@ -513,12 +523,12 @@ def main():
                 _L['i'].extend((_b + _a, _b + _n, _b + 8 + _n, _b + _a, _b + 8 + _n, _b + 8 + _a))
             # canopy: 8 gore triangles from the rim up to a point, alternating two tones
             _tip = len(_L['v'])
-            _L['v'].append((_ux, _y0 + 2.55, _uz))
+            _L['v'].append((_ux, _y0 + 2.75, _uz))
             _L['c'].append(_can[0])
             _rim = len(_L['v'])
             for _a in range(8):
                 _th = 2.0 * math.pi * _a / 8.0
-                _L['v'].append((_ux + 1.35 * math.cos(_th), _y0 + 2.15, _uz + 1.35 * math.sin(_th)))
+                _L['v'].append((_ux + 1.95 * math.cos(_th), _y0 + 2.15, _uz + 1.95 * math.sin(_th)))
                 _L['c'].append(_can[_a % 2])
             for _a in range(8):
                 _n = (_a + 1) % 8
