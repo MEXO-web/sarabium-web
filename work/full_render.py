@@ -52,7 +52,7 @@ _ACOUT = np.array([[1.60475, -0.53108, -0.07367], [-0.10208, 1.10813, -0.00605],
 _FOGC = np.array([0.72, 0.76, 0.82])
 _ZEN = np.array([0.16, 0.33, 0.62], np.float32)
 _HOR = np.array([0.58, 0.66, 0.76], np.float32)
-_DEEP = np.array([0.020, 0.115, 0.140])
+_DEEP = np.array([0.075, 0.190, 0.235])
 _ABS = np.array([0.42, 0.09, 0.07])          # per metre, red absorbed first
 WATER_COL = (0.120, 0.290, 0.430)
 
@@ -90,8 +90,6 @@ def _tri(sx, sy, zc, c, a, sh, lam):
     x0 = max(0, int(np.floor(sx.min()))); x1 = min(W - 1, int(np.ceil(sx.max())))
     y0 = max(0, int(np.floor(sy.min()))); y1 = min(H - 1, int(np.ceil(sy.max())))
     if x1 < x0 or y1 < y0:
-        return
-    if (x1 - x0 + 1) * (y1 - y0 + 1) > 4000000:
         return
     shade = AMB + SUNCOL * lam * sh
     X, Y = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
@@ -181,7 +179,9 @@ def _tri_water(sx, sy, zc, Pw, sh):
     # foam at the shoreline
     foam = np.exp(-col_m / 0.22) * (0.55 + 0.45 * np.sin(wy * 0.9 + wx * 0.4))
     out = out + np.clip(foam, 0.0, 1.0)[:, None] * np.array([0.85, 0.88, 0.90])[None, :]
-    _fz = np.clip((z[mm] - FOG_NEAR) / (FOG_FAR - FOG_NEAR), 0.0, 1.0)
+    # aerial perspective over water starts nearer than the land fog: the sea must lighten
+    # toward the horizon, not darken into a hard band under the sky
+    _fz = np.clip((z[mm] - FOG_NEAR * 0.25) / max(1.0, (FOG_FAR - FOG_NEAR) * 0.55), 0.0, 1.0)
     out = out * (1.0 - _fz)[:, None] + _FOGC[None, :] * _fz[:, None]
     blk[mm] = np.clip(out, 0.0, 4.0)
     img[y0:y1 + 1, x0:x1 + 1] = blk
@@ -220,7 +220,10 @@ def draw(P, c, a, sh):
         for k in range(1, len(poly) - 1):
             sxa = np.array([sx[0], sx[k], sx[k + 1]]); sya = np.array([sy[0], sy[k], sy[k + 1]])
             za = np.array([z[0], z[k], z[k + 1]])
-            if water and os.environ.get('NOWATER') != '1':
+            if water and os.environ.get('NOWATER') == '1':
+                continue                      # NOWATER removes the water triangles. It used to
+                                              # route them to the flat path, which still drew them.
+            if water:
                 Pw = np.array([poly[0] + eye, poly[k] + eye, poly[k + 1] + eye])
                 _tri_water(sxa, sya, za, Pw, sh)
             else:

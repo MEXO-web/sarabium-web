@@ -242,10 +242,28 @@ def flatgrid(x0, x1, y0, y1, z, col, step=40.0, a=1.0, jitg=False):
 flatgrid(SAND_X1, HALF, -HALF, HALF, -0.02, G0, 50.0, 1.0, True)   # 20 mm under the asphalt so the
                                                           # ground never fights a road
 # sand slope: SEA_Z at the waterline up to kerb level at the boardwalk
-nsl = int(2 * HALF / 5.0)
+# sand is not one flat brown: the strip within ~4 m of the waterline is soaked and darker,
+# the dry sand behind it is lighter, and every quad carries a tone jitter so the beach has
+# grain instead of a single fill. The wet band alone does more for it than anything else.
+nsl = int(2 * HALF / 2.5)
+_rng = random.Random(20261212)
 for i in range(nsl):
     ya = -HALF + 2 * HALF * i / nsl; yb = -HALF + 2 * HALF * (i + 1) / nsl
-    quad((SAND_X0, ya, SEA_Z), (SAND_X1, ya, SAND_TOP), (SAND_X1, yb, SAND_TOP), (SAND_X0, yb, SEA_Z), G5)
+    nx_ = 5
+    for k in range(nx_):
+        xa = SAND_X0 + SAND_RUN * k / nx_; xb = SAND_X0 + SAND_RUN * (k + 1) / nx_
+        xm = 0.5 * (xa + xb); d_wet = xm - SAND_X0
+        if d_wet < 4.0:
+            t = 1.0 - d_wet / 4.0                      # 1 at the waterline, 0 at 4 m
+            base = (G5[0] * (1 - 0.34 * t), G5[1] * (1 - 0.30 * t), G5[2] * (1 - 0.26 * t))
+        else:
+            t = min(1.0, (d_wet - 4.0) / 12.0)         # dry sand lightens inland
+            base = (G5[0] * (1 + 0.07 * t), G5[1] * (1 + 0.07 * t), G5[2] * (1 + 0.06 * t))
+        j = _rng.uniform(-0.022, 0.022)
+        cc = (max(0.0, base[0] + j), max(0.0, base[1] + j), max(0.0, base[2] + j * 0.8))
+        def _sz(x):   # same section as sand_z(), inlined because that helper is defined lower down
+            return SAND_TOP + (SEA_Z - SAND_TOP) * (SAND_X1 - x) / SAND_RUN
+        quad((xa, ya, _sz(xa)), (xb, ya, _sz(xb)), (xb, yb, _sz(xb)), (xa, yb, _sz(xa)), cc)
 quad((SAND_X0, -HALF, SEA_Z), (SAND_X0, HALF, SEA_Z), (SAND_X0, HALF, SEA_Z), (SAND_X0, -HALF, SEA_Z), G5)
 # sea floor west of the waterline
 # seabed: the sand continues under the water and falls away, so the shallows show sand
@@ -612,7 +630,7 @@ def kiosk(cx, cy, w=3.0, d=2.5, h=2.8):
         z0 + h, z0 + h + 0.15, G3)
 
 
-def umbrella(cx, cy, dia=2.4, n=12, z_under=2.2, pole_r=0.05):
+def umbrella(cx, cy, dia=2.4, n=12, z_under=2.2, pole_r=0.07):
     """A flat disc at 2.4 m diameter on a thin pole, canopy underside at 2.2 m above the
     sand. A disc lying on the sand reads as a stain; lifted on a pole it reads as an object."""
     z0 = sand_z(cx); zc = z0 + z_under
@@ -627,6 +645,14 @@ def umbrella(cx, cy, dia=2.4, n=12, z_under=2.2, pole_r=0.05):
     for i in range(n):
         a = pts[i]; b = pts[(i + 1) % n]
         tri((cx, cy, zc + 0.35), (a[0], a[1], zc), (b[0], b[1], zc), G2)
+    # contact shadow: a flat dark patch on the sand under the canopy, 3 mm above it
+    sdn = (G5[0] * 0.55, G5[1] * 0.55, G5[2] * 0.55)
+    m_ = 16
+    cp = [(cx + dia / 2 * 0.92 * math.cos(2 * math.pi * i / m_),
+           cy + dia / 2 * 0.92 * math.sin(2 * math.pi * i / m_)) for i in range(m_)]
+    for i in range(m_):
+        a = cp[i]; b = cp[(i + 1) % m_]
+        tri((cx, cy, z0 + 0.003), (a[0], a[1], sand_z(a[0]) + 0.003), (b[0], b[1], sand_z(b[0]) + 0.003), sdn)
 
 
 nl = 0; nk = 0; nu = 0
