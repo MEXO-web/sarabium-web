@@ -47,3 +47,13 @@ and re-verify live after the prune.
 `?ground=1` logs every ground sample: ray origin, direction, hit mesh, material, distance, hit height, target count and last good height. Silent unless the flag is present.
 
 `window.__polyAt(x, z, r)` asks the polygon collider set whether a world point is inside a wall ring. It converts the point into the spawn frame and calls the same `nearestPolyBlock` the car's collision uses. **Read-only**: it never adds, removes or reorders anything, so a measurement taken through it cannot change the thing being measured. Used by the deploy probes for the block colliders.
+
+## 7. The ubyte bufferView defect (2026-12-12)
+
+The `_ubyte` GLB converter stamped `target: 34932` on every bufferView it rebuilt, including the ones holding image data. The Khronos validator reports these as BUFFER_VIEW_TARGET_OVERRIDE errors: 37 of them in Street_107 as first shipped. three.js tolerates it, so nothing failed and no frame looked wrong; the only thing that had ever opened our files was our own exporter.
+
+Every `_ubyte` block GLB back to Street_42 carries it. It is fixed from the Street_107 build `c88650ed57b5` (GLB sha256 38cdda73...), which validates with 0 errors.
+
+**Rollback targets and their status:** every build kept on disk before `c88650ed57b5` - `5c518bc1199b`, `21c360ca83f6`, `231d88a2a769`, `d5289809112f` - carries a defective block GLB. They load and render, so they are usable for a visual rollback, but do not ship one as a new build without regenerating its block through the fixed converter first.
+
+The rule this leaves us with: a file is ready when the loader that will consume it has opened it, and when a validator has looked at it, not when the build ran and the picture looked right.
