@@ -109,6 +109,18 @@ reads as plausible while the thing underneath is broken.
    `flatShading: true` on a beach built as 10 m rows, gives every row its own facet, which at
    a grazing angle is a venetian blind.
 
+## Known defect: the ground plane's clipped edge against the sky (12 December, 04:10)
+
+Seen from a camera high enough to see the city's edge: a hard horizontal seam between the sky
+and the far ground, with a flat grey band between them. At far plane 1800 the band is thin and
+reads as haze; at far plane 400 it is a slab, because the ground plane ends in a straight cut
+with sky beyond it.
+
+Condition: the game camera is 2.4 m up in a street and never sees it, so it is not blocking.
+It will be the first thing anyone notices the first time an aerial is shot out of the live
+build. Fix it in the ground plane's extent or by fading the ground into the fog colour before
+its edge, not by moving the camera.
+
 ## Cameras land inside buildings
 
 A position picked from coordinates alone is inside a block roughly half the time, and the
