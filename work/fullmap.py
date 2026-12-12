@@ -865,7 +865,8 @@ T1 = time.time()
 # --- downtown cluster: a handful of towers that stand clearly above the roof field -------
 # The height field shapes the mass but nothing in it is a landmark. From the air a city needs
 # one thing the eye can point at, so these are placed on purpose rather than by the generator.
-import math, os as _math
+import os
+import math as _math
 _TOWER_C = (961.7, -973.1)
 _towers = 0
 for _k in range(9):
@@ -908,6 +909,246 @@ for _py in range(-700, 701, 16):
              (_ex - _nx * 0.5, _ey - _ny * 0.5, _h - 0.75), (_px - _nx, _py - _ny, _mz), PALM_C)
     _palms += 1
 print("promenade palms: %d" % _palms)
+
+# --- street furniture: the small stuff at eye height -------------------------
+# Chosen off the shipped GTA V frames kept in docs/frames, not invented. What those frames
+# show at eye height is not one hero object every few metres: it is a lot of small things
+# under a metre, unevenly spaced, with runs and gaps. The promenade frame (3565, Vespucci
+# sidewalk market) has lamp posts with a lantern head and a wire between them, bins, a bench,
+# palms in rhythm, shop boards standing on the pavement and a painted kerb edge. The street
+# frame at night (3552) has the lamp heads, the sign boards and the kerb. The highway frame
+# (4249) has poles carrying several wires. Every item below comes from one of those.
+FURN = {
+    'lamp':   (0.105, 0.135, 0.115),   # painted cast iron, dark
+    'lampgl': (0.760, 0.720, 0.560),   # the glass, the brightest small thing on the street
+    'bench':  (0.300, 0.230, 0.160),
+    'bin':    (0.085, 0.135, 0.095),
+    'board':  (0.520, 0.480, 0.400),
+    'steel':  (0.330, 0.330, 0.320),
+    'cab':    (0.300, 0.310, 0.300),
+    'ac':     (0.470, 0.470, 0.455),
+    'pipe':   (0.230, 0.215, 0.190),
+    'grate':  (0.115, 0.115, 0.110),
+    'patch':  (0.360, 0.345, 0.315),
+    'litter': (0.560, 0.545, 0.510),
+    'planter':(0.395, 0.375, 0.335),
+    'leaf':   (0.090, 0.170, 0.070),
+    'blade':  (0.480, 0.300, 0.190),
+}
+COLS.extend(list(FURN.values()))
+_frng = random.Random(2029)
+_nf = {k: 0 for k in ('lamp', 'bench', 'bin', 'bollard', 'cab', 'ac', 'pipe', 'board',
+                      'blade', 'grate', 'patch', 'litter', 'planter', 'pole')}
+ZP = KERB + 0.002          # pavement top, a whisker above the slab to beat z-fighting
+ZR = 0.055                 # road surface, for anything sitting in the gutter
+
+
+def post(x, y, h, w, col, base=0.0, z0=ZP):
+    """A square post standing on the pavement, with an optional wider foot."""
+    box(x - w*0.5, x + w*0.5, y - w*0.5, y + w*0.5, z0, z0 + h, col)
+    if base > 0:
+        box(x - w*0.9, x + w*0.9, y - w*0.9, y + w*0.9, z0, z0 + base, col)
+
+
+def wire(p, q, z, sag, col, w=0.09):
+    """One wire between two points, three flat segments so it reads from below.
+
+    Width 0.09 m, not 0.025: at 55 deg fov a 25 mm ribbon is under a pixel past about 60 m and
+    renders as a dotted line. The map notes record the same defect at 0.06 m for the lamp
+    spans; 0.09 to 0.11 is the range that holds.
+    """
+    n = 3
+    for i in range(n):
+        t0, t1 = i/n, (i+1)/n
+        a = (p[0] + (q[0]-p[0])*t0, p[1] + (q[1]-p[1])*t0, z - sag*4*t0*(1-t0))
+        b = (p[0] + (q[0]-p[0])*t1, p[1] + (q[1]-p[1])*t1, z - sag*4*t1*(1-t1))
+        dx, dy = b[0]-a[0], b[1]-a[1]
+        L = _math.hypot(dx, dy) or 1.0
+        nx, ny = -dy/L*w*0.5, dx/L*w*0.5
+        quad((a[0]+nx, a[1]+ny, a[2]), (b[0]+nx, b[1]+ny, b[2]),
+             (b[0]-nx, b[1]-ny, b[2]), (a[0]-nx, a[1]-ny, a[2]), col)
+
+
+# --- the promenade: lamps first, because a promenade with no lamps reads as a plaza ------
+_lamp_x = PW_X1 - 2.1
+_last = None
+_y = -700.0
+while _y < 700.0:
+    _y += _frng.uniform(26.0, 34.0)
+    if _frng.random() < 0.10:
+        continue
+    y = _y + _frng.uniform(-2.5, 2.5)
+    post(_lamp_x, y, 3.85, 0.115, FURN['lamp'], base=0.30)
+    box(_lamp_x-0.19, _lamp_x+0.19, y-0.19, y+0.19, ZP+3.85, ZP+3.95, FURN['lamp'])
+    box(_lamp_x-0.15, _lamp_x+0.15, y-0.15, y+0.15, ZP+3.95, ZP+4.22, FURN['lampgl'])
+    box(_lamp_x-0.21, _lamp_x+0.21, y-0.21, y+0.21, ZP+4.22, ZP+4.30, FURN['lamp'])
+    if _last is not None:
+        wire((_last[0], _last[1], ZP+3.88), (_lamp_x, y, ZP+3.88), ZP+3.88, 0.30, FURN['lamp'])
+        wire((_last[0], _last[1], ZP+3.62), (_lamp_x, y, ZP+3.62), ZP+3.62, 0.26, FURN['lamp'])
+    _last = (_lamp_x, y)
+    _nf['lamp'] += 1
+    if _frng.random() < 0.42:
+        bx = _lamp_x + 1.9
+        box(bx-0.21, bx+0.21, y-0.21, y+0.21, ZP, ZP+0.92, FURN['bin'])
+        box(bx-0.23, bx+0.23, y-0.23, y+0.23, ZP+0.92, ZP+0.98, FURN['lamp'])
+        _nf['bin'] += 1
+
+# --- benches facing the water, planters, and the odd pole carrying wires ----------------
+_y = -690.0
+while _y < 700.0:
+    _y += _frng.uniform(38.0, 58.0)
+    y = _y + _frng.uniform(-3.0, 3.0)
+    x = PW_X0 + 1.4
+    box(x-0.24, x+0.24, y-0.86, y+0.86, ZP+0.40, ZP+0.47, FURN['bench'])
+    box(x+0.18, x+0.24, y-0.86, y+0.86, ZP+0.47, ZP+0.92, FURN['bench'])
+    for _s in (-0.72, 0.72):
+        box(x-0.20, x+0.20, y+_s-0.05, y+_s+0.05, ZP, ZP+0.40, FURN['steel'])
+    _nf['bench'] += 1
+_y = -680.0
+while _y < 700.0:
+    _y += _frng.uniform(58.0, 86.0)
+    y = _y + _frng.uniform(-4.0, 4.0)
+    x = PW_X0 + 2.6
+    box(x-0.55, x+0.55, y-0.24, y+0.24, ZP, ZP+0.44, FURN['planter'])
+    box(x-0.50, x+0.50, y-0.19, y+0.19, ZP+0.44, ZP+0.72, FURN['leaf'])
+    _nf['planter'] += 1
+_y = -660.0
+while _y < 700.0:
+    _y += _frng.uniform(84.0, 120.0)
+    y = _y + _frng.uniform(-5.0, 5.0)
+    x = PW_X1 - 4.6
+    post(x, y, 8.4, 0.19, FURN['pipe'], base=0.42)
+    box(x-0.62, x+0.62, y-0.07, y+0.07, ZP+7.55, ZP+7.70, FURN['pipe'])
+    wire((x-0.55, y, ZP+7.55), (x-0.55, y+40.0, ZP+7.55), ZP+7.55, 0.9, FURN['pipe'], 0.03)
+    wire((x+0.55, y, ZP+7.55), (x+0.55, y+40.0, ZP+7.55), ZP+7.55, 1.1, FURN['pipe'], 0.03)
+    _nf['pole'] += 1
+
+# --- gully gratings in both gutters, and patched pavement -------------------------------
+_y = -695.0
+while _y < 700.0:
+    _y += _frng.uniform(21.0, 31.0)
+    y = _y + _frng.uniform(-2.0, 2.0)
+    for gx in (RM_X0 + 0.34, RM_X1 - 0.34):
+        box(gx-0.16, gx+0.16, y-0.26, y+0.26, ZR-0.004, ZR+0.004, FURN['grate'])
+        _nf['grate'] += 1
+
+_y = -700.0
+while _y < 700.0:
+    _y += _frng.uniform(9.0, 22.0)
+    y = _y + _frng.uniform(-3.0, 3.0)
+    if _frng.random() < 0.5:
+        x = PW_X0 + _frng.uniform(0.8, PAVE_MAIN - 0.8)
+    else:
+        x = PE_X0 + _frng.uniform(0.5, 2.5)
+    w = _frng.uniform(0.7, 2.4); d = _frng.uniform(0.5, 1.5)
+    a = _frng.uniform(0.0, 3.14)
+    ca, sa = _math.cos(a), _math.sin(a)
+    p = [(x + ca*w*0.5 - sa*d*0.5, y + sa*w*0.5 + ca*d*0.5),
+         (x + ca*w*0.5 + sa*d*0.5, y + sa*w*0.5 - ca*d*0.5),
+         (x - ca*w*0.5 + sa*d*0.5, y - sa*w*0.5 - ca*d*0.5),
+         (x - ca*w*0.5 - sa*d*0.5, y - sa*w*0.5 + ca*d*0.5)]
+    quad((p[0][0], p[0][1], ZP), (p[1][0], p[1][1], ZP),
+         (p[2][0], p[2][1], ZP), (p[3][0], p[3][1], ZP), FURN['patch'])
+    _nf['patch'] += 1
+
+# --- litter: small, sparse, and never in a row ------------------------------------------
+_y = -700.0
+while _y < 700.0:
+    _y += _frng.uniform(3.5, 11.0)
+    y = _y + _frng.uniform(-2.5, 2.5)
+    if _frng.random() < 0.45:
+        x = PW_X0 + _frng.uniform(0.4, PAVE_MAIN - 0.4)
+    elif _frng.random() < 0.5:
+        x = PE_X0 + _frng.uniform(0.3, 2.7)
+    else:
+        x = BW_X0 + _frng.uniform(0.3, BOARDWALK - 0.3)
+    w = _frng.uniform(0.08, 0.22); d = _frng.uniform(0.08, 0.18)
+    a = _frng.uniform(0.0, 3.14)
+    ca, sa = _math.cos(a), _math.sin(a)
+    quad((x + ca*w - sa*d, y + sa*w + ca*d, ZP), (x + ca*w + sa*d, y + sa*w - ca*d, ZP),
+         (x - ca*w + sa*d, y - sa*w - ca*d, ZP), (x - ca*w - sa*d, y - sa*w + ca*d, ZP),
+         FURN['litter'])
+    _nf['litter'] += 1
+
+# --- the shopfront footway: wall things keyed to the real buildings ----------------------
+# FRONTAGE carries one row per building, so a downpipe lands on a joint that exists and a
+# cabinet lands on a wall that exists, rather than on a pitch the buildings do not follow.
+for (b0, b1, nf, sb) in FRONTAGE:
+    fx = FRONT_X + sb
+    box(fx-0.055, fx+0.055, b0+0.06, b0+0.17, ZP, ZP + nf*FLOOR_F - 0.10, FURN['pipe'])
+    _nf['pipe'] += 1
+    if _frng.random() < 0.45:
+        y = _frng.uniform(b0+0.8, b1-0.8)
+        box(fx-0.17, fx-0.01, y-0.28, y+0.28, ZP, ZP+0.86, FURN['cab'])
+        box(fx-0.18, fx-0.02, y-0.30, y+0.30, ZP+0.86, ZP+0.90, FURN['steel'])
+        _nf['cab'] += 1
+    if _frng.random() < 0.22 and nf >= 3:
+        y = _frng.uniform(b0+1.0, b1-1.0)
+        box(fx-0.36, fx-0.02, y-0.33, y+0.33, ZP+4.35, ZP+4.90, FURN['ac'])
+        _nf['ac'] += 1
+    if _frng.random() < 0.30:
+        y = _frng.uniform(b0+0.9, b1-0.9)
+        x = PE_X0 + 0.95
+        for _s in (-1.0, 1.0):
+            quad((x-0.22*_s, y-0.30, ZP), (x+0.10*_s, y-0.30, ZP+0.98),
+                 (x+0.10*_s, y+0.30, ZP+0.98), (x-0.22*_s, y+0.30, ZP), FURN['board'])
+        _nf['board'] += 1
+    if _frng.random() < 0.16 and nf >= 3:
+        y = _frng.uniform(b0+1.0, b1-1.0)
+        box(fx-0.62, fx-0.02, y-0.035, y+0.035, ZP+3.20, ZP+3.27, FURN['steel'])
+        box(fx-0.60, fx-0.06, y-0.26, y+0.26, ZP+3.27, ZP+3.90, FURN['blade'])
+        _nf['blade'] += 1
+
+# bollards at shop entrances only, in runs of two to four with gaps
+_y = -690.0
+while _y < 700.0:
+    _y += _frng.uniform(26.0, 60.0)
+    y = _y + _frng.uniform(-4.0, 4.0)
+    n = _frng.choice([2, 2, 3, 4])
+    for i in range(n):
+        post(PE_X0 + 0.32, y + i*1.5, 0.85, 0.105, FURN['steel'])
+        _nf['bollard'] += 1
+
+print("street furniture: %s" % ", ".join("%s %d" % (k, v) for k, v in _nf.items() if v))
+# --- a second lamp row on the sea side, and people --------------------------------------
+# One row of lamps at the road edge leaves the middle of a 14.5 m esplanade empty at eye
+# height. The Vespucci frame has lamps on both sides and, more than anything else, people:
+# a promenade with nobody on it reads as a model whatever is standing on it.
+_y = -712.0
+while _y < 700.0:
+    _y += _frng.uniform(40.0, 55.0)
+    y = _y + _frng.uniform(-3.0, 3.0)
+    x = BW_X0 + 1.15
+    post(x, y, 3.55, 0.100, FURN['lamp'], base=0.26)
+    box(x-0.17, x+0.17, y-0.17, y+0.17, ZP+3.55, ZP+3.64, FURN['lamp'])
+    box(x-0.13, x+0.13, y-0.13, y+0.13, ZP+3.64, ZP+3.88, FURN['lampgl'])
+    box(x-0.19, x+0.19, y-0.19, y+0.19, ZP+3.88, ZP+3.95, FURN['lamp'])
+    _nf['lamp'] += 1
+
+PED_C = [(0.600, 0.520, 0.420), (0.640, 0.300, 0.240), (0.280, 0.360, 0.480),
+         (0.180, 0.180, 0.190), (0.520, 0.470, 0.330)]
+COLS.extend(PED_C)
+def walker(x, y, z0, col):
+    box(x-0.19, x+0.19, y-0.13, y+0.13, z0, z0+1.02, col)
+    box(x-0.16, x+0.16, y-0.11, y+0.11, z0+1.02, z0+1.46, col)
+    box(x-0.09, x+0.09, y-0.09, y+0.09, z0+1.46, z0+1.74, col)
+
+_prng2 = random.Random(5501)
+_nped = 0
+_y = -700.0
+while _y < 700.0:
+    _y += _prng2.uniform(9.0, 26.0)
+    y = _y + _prng2.uniform(-4.0, 4.0)
+    for _k in range(_prng2.choice([0, 1, 1, 2, 2, 3])):
+        if _prng2.random() < 0.5:
+            x = PW_X0 + _prng2.uniform(0.9, PAVE_MAIN - 0.9)
+        else:
+            x = PE_X0 + _prng2.uniform(0.5, 2.6)
+        walker(x + _prng2.uniform(-1.2, 1.2), y + _prng2.uniform(-2.5, 2.5), ZP,
+               PED_C[_prng2.randrange(len(PED_C))])
+        _nped += 1
+print("promenade people: %d" % _nped)
+
 
 ALPHA = np.array([v[4] for v in V], np.float32)
 print("triangles %d  (built in %.1f s)" % (len(V), T1 - T0))

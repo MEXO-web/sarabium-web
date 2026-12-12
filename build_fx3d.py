@@ -356,6 +356,31 @@ def _xsec_poly():
                     except Exception: pass
         _XSEC=_uu0(_ps) if _ps else Polygon()
     return _XSEC
+_XS_CACHE=None
+def _cross_poly():
+    global _XS_CACHE
+    if _XS_CACHE is None: _XS_CACHE=_xsec_poly()
+    return _XS_CACHE
+
+def _crown_z(x,y,deck=0.052,top=0.30,ramp=2.0):
+    """Ballast crown height, ramped down into the level crossing deck.
+
+    The crown quads are 5.4 m wide and are drawn per segment without clipping, so wherever a
+    segment's midpoint sits just outside the crossing polygon the quad still reaches a metre
+    into the carriageway, at 0.30, against asphalt at 0.05. That spill is the 250 mm lip a car
+    meets: measured on 229deda8 as 33.5 m2 of crown standing over the asphalt. Ramping the
+    crown into the deck over 2 m removes the step with no extra triangles, and it is what a
+    real crossing looks like: the ballast shoulder dies at the road edge.
+    """
+    P=_cross_poly()
+    if P.is_empty: return top
+    from shapely.geometry import Point as _P2
+    q=_P2(float(x),float(y))
+    if P.contains(q): return deck
+    d=P.boundary.distance(q)
+    if d>=ramp: return top
+    return deck+(top-deck)*(d/ramp)
+
 for tags,nds in ways:
     if not nds: continue
     hw=tags.get('highway'); rw=tags.get('railway')
@@ -555,25 +580,25 @@ for tags,nds in ways:
                 _tw=1.70; _bw=2.70
                 _mid=(_p+_q)*0.5
                 _onx=bool(_xs.contains(Point(float(_mid[0]),float(_mid[1]))))
+                _a0=(_p[0]-_nr[0]*_tw,_p[1]-_nr[1]*_tw); _b0=(_q[0]-_nr[0]*_tw,_q[1]-_nr[1]*_tw)
+                _a1=(_p[0]+_nr[0]*_tw,_p[1]+_nr[1]*_tw); _b1=(_q[0]+_nr[0]*_tw,_q[1]+_nr[1]*_tw)
                 _zc=0.052 if _onx else 0.30
                 setL(3)
-                quad((_p[0]-_nr[0]*_tw,_p[1]-_nr[1]*_tw,_zc),(_q[0]-_nr[0]*_tw,_q[1]-_nr[1]*_tw,_zc),
-                     (_q[0]+_nr[0]*_tw,_q[1]+_nr[1]*_tw,_zc),(_p[0]+_nr[0]*_tw,_p[1]+_nr[1]*_tw,_zc),
+                quad((_a0[0],_a0[1],_crown_z(*_a0)),(_b0[0],_b0[1],_crown_z(*_b0)),
+                     (_b1[0],_b1[1],_crown_z(*_b1)),(_a1[0],_a1[1],_crown_z(*_a1)),
                      (0.415,0.392,0.352) if _onx else BAL)
-                if not _onx:
-                    for _sg in (-1.0,1.0):
-                        quad((_p[0]+_nr[0]*_tw*_sg,_p[1]+_nr[1]*_tw*_sg,0.30),(_q[0]+_nr[0]*_tw*_sg,_q[1]+_nr[1]*_tw*_sg,0.30),
-                             (_q[0]+_nr[0]*_bw*_sg,_q[1]+_nr[1]*_bw*_sg,0.020),(_p[0]+_nr[0]*_bw*_sg,_p[1]+_nr[1]*_bw*_sg,0.020),
-                             (BAL[0]*0.86,BAL[1]*0.84,BAL[2]*0.80))
-                # the ballast face where the crown ends at the road edge
-                if _lastz is not None and abs(_lastz-_zc)>0.05:
-                    quad((_p[0]-_nr[0]*_tw,_p[1]-_nr[1]*_tw,0.020),(_p[0]+_nr[0]*_tw,_p[1]+_nr[1]*_tw,0.020),
-                         (_p[0]+_nr[0]*_tw,_p[1]+_nr[1]*_tw,0.30),(_p[0]-_nr[0]*_tw,_p[1]-_nr[1]*_tw,0.30),
-                         (BAL[0]*0.80,BAL[1]*0.78,BAL[2]*0.74))
+                for _sg in (-1.0,1.0):
+                    _i0=(_p[0]+_nr[0]*_tw*_sg,_p[1]+_nr[1]*_tw*_sg); _i1=(_q[0]+_nr[0]*_tw*_sg,_q[1]+_nr[1]*_tw*_sg)
+                    if _crown_z(*_i0)<0.10 and _crown_z(*_i1)<0.10: continue
+                    quad((_i0[0],_i0[1],_crown_z(*_i0)),(_i1[0],_i1[1],_crown_z(*_i1)),
+                         (_q[0]+_nr[0]*_bw*_sg,_q[1]+_nr[1]*_bw*_sg,0.020),(_p[0]+_nr[0]*_bw*_sg,_p[1]+_nr[1]*_bw*_sg,0.020),
+                         (BAL[0]*0.86,BAL[1]*0.84,BAL[2]*0.80))
+                # The vertical ballast face that used to stand here is gone: the crown now
+                # ramps into the deck, so there is no end to cap. Capping it was the lip.
                 _lastz=_zc
                 nrail+=1
                 # sleepers where a player can see them, and never on the crossing deck
-                if (not _onx) and math.hypot(_p[0]-_XC[0],_p[1]-_XC[1])<200.0:
+                if (not _onx) and _crown_z(float(_p[0]),float(_p[1]))>0.29 and math.hypot(_p[0]-_XC[0],_p[1]-_XC[1])<200.0:
                     _sl=float(np.linalg.norm(_d))
                     _n=int(max(1,_sl/0.65))
                     for _k in range(_n):
@@ -590,10 +615,12 @@ for tags,nds in ways:
                     nrm=np.array([-d[1],d[0]])/np.linalg.norm(d)*off
                     _mid=(p+q)*0.5
                     _onx=bool(_xs.contains(Point(float(_mid[0]),float(_mid[1]))))
-                    _zb=0.052 if _onx else 0.30
-                    _zt=(_zb+0.033) if _onx else 0.45
-                    quad((p[0]+nrm[0],p[1]+nrm[1],_zb),(q[0]+nrm[0],q[1]+nrm[1],_zb),
-                         (q[0]+nrm[0],q[1]+nrm[1],_zt),(p[0]+nrm[0],p[1]+nrm[1],_zt),RAILC)
+                    _z0=_crown_z(float(p[0]+nrm[0]),float(p[1]+nrm[1]))
+                    _z1=_crown_z(float(q[0]+nrm[0]),float(q[1]+nrm[1]))
+                    _h0=0.033 if _onx else 0.033+0.117*min(1.0,(0.30-_z0)/0.248)
+                    _h1=0.033 if _onx else 0.033+0.117*min(1.0,(0.30-_z1)/0.248)
+                    quad((p[0]+nrm[0],p[1]+nrm[1],_z0),(q[0]+nrm[0],q[1]+nrm[1],_z1),
+                         (q[0]+nrm[0],q[1]+nrm[1],_z1+_h1),(p[0]+nrm[0],p[1]+nrm[1],_z0+_h0),RAILC)
             setL(3)
 from shapely.geometry import Polygon as _PG2
 from shapely.ops import unary_union as _uu2
