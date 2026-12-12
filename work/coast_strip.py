@@ -28,7 +28,7 @@ import struct
 
 import numpy as np
 
-OUT = '/downloads/sarabium/work/coast_strip.glb'
+OUT = __import__('os').environ.get('COAST_OUT') or '/downloads/sarabium/work/coast_strip.glb'
 
 X0, X1 = -6.0, 2028.0
 # The map's SOUTH edge. three.js is Y-up with north at -Z, so the ground's southern edge is
@@ -110,6 +110,12 @@ ESP_FLIGHTS = [(a + b) / 2.0 for a, b in MOUTH_SPANS]
 SAND_DRY = (0.680, 0.545, 0.330)
 SAND_WET = (0.470, 0.375, 0.245)
 PAVE = (0.331, 0.254, 0.133)
+# The promenade deck is paving, not bare earth. It measured 0.331/0.254/0.133, which is the
+# esplanade's earth tone, and on a 1.2 m deck filling two thirds of a frame it read as a dirt
+# track. Stone paving with a little cell-to-cell variation, and the walls beside it lighter so
+# the kerb edge reads as kerb.
+DECK_C = (0.470, 0.452, 0.408)
+WALL_C = (0.520, 0.500, 0.462)
 KERB_C = (0.331, 0.290, 0.232)
 ROAD_C = (0.295, 0.288, 0.278)
 # Saturated and lifted. The first version averaged 0.090/0.180/0.192 and, drawn at roughness 0.15
@@ -217,9 +223,14 @@ def sand_c(x, z):
     """Wet and dry banding plus tone patchiness: the layer that carries the beach past 20 m,
     where the fine ripple is gone. Without it the sand reads as one flat tan."""
     t = min(1.0, max(0.0, (z - Z_BOARD1) / SAND))
+    # The wet band is measured off the waterline, not off a fraction of the beach: the waterline
+    # wanders by a few metres, and a band tied to the beach's length would not follow it.
+    dw = (Z_SAND1 - z) + 1.5 * math.sin(x / 37.0) + 0.8 * math.sin(x / 11.0 + 1.3) \
+        + 0.35 * math.sin(x / 4.3 + 2.7)
     wet = 0.0
-    if t > 0.72:
-        wet = min(1.0, (t - 0.72) / 0.20)
+    if dw < 5.0:
+        wet = min(1.0, (5.0 - dw) / 5.0)
+    wet = wet * wet * (3 - 2 * wet)
     wet = wet * wet * (3 - 2 * wet)
     n = hash01(math.floor(x / 9.0), math.floor(z / 9.0), 3.1)
     m = hash01(math.floor(x / 2.3), math.floor(z / 2.3), 7.7)
@@ -277,6 +288,70 @@ def mouth_sides(name, za, zb, ytop, ybot, spans):
             L['c'].extend([KERB_C] * 4)
             L['i'].extend((c, c + 1, c + 2, c, c + 2, c + 3,
                            c, c + 2, c + 1, c, c + 3, c + 2))
+
+
+def _town_asphalt():
+    """The town's own carriageway triangles, as (x0, my0, x1, my1, x2, my2) in map coordinates.
+
+    The town's geometry owns where a street is. A mouth cut as a rectangle whose sides are the
+    street's edges at one z was wrong wherever the way runs at an angle: the street arrives 10.2 m
+    wide in x at z 4.4 and is somewhere else in x three metres north, so pavement was left over
+    asphalt on one side and asphalt lay beside the cut on the other. Six of the ten mouths dropped
+    9 cm because of it.
+    """
+    import pickle as _pk
+    here = __import__('os').path.dirname(__import__('os').path.abspath(__file__))
+    d = _pk.load(open(here + '/../tris_fx_base.pkl', 'rb'))
+    out = []
+    for t in d.get(2, []):
+        out.append((float(t[0][0]), float(t[0][1]), float(t[1][0]), float(t[1][1]),
+                    float(t[2][0]), float(t[2][1])))
+    return out
+
+
+_ASPHALT = _town_asphalt()
+
+
+def _in_asphalt(x, z, cand=None):
+    """Is (x, z) over the town's carriageway? z is the strip's axis, map y is -z."""
+    my = -z
+    for (x0, y0, x1, y1, x2, y2) in (cand if cand is not None else _ASPHALT):
+        den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+        if abs(den) < 1e-9:
+            continue
+        a = ((y1 - y2) * (x - x2) + (x2 - x1) * (my - y2)) / den
+        b = ((y2 - y0) * (x - x2) + (x0 - x2) * (my - y2)) / den
+        # A generous tolerance: the town's carriageway in the three metre band is a ribbon of long
+        # thin triangles that do not tile it perfectly, so a strict inside test leaves pinholes and
+        # the footway grows back over the street through them. Five per cent of a ribbon triangle
+        # is about half a metre, which closes the holes without eating pavement beside them.
+        if a >= -0.05 and b >= -0.05 and a + b <= 1.05:
+            return True
+    return False
+
+
+def _asphalt_near(xc, half=14.0):
+    return [t for t in _ASPHALT
+            if min(t[0], t[2], t[4]) < xc + half and max(t[0], t[2], t[4]) > xc - half]
+
+
+def _asphalt_spans_at(z, cand):
+    """x intervals where the carriageway covers this z, measured from the triangles."""
+    xs = []
+    my = -z
+    for (x0, y0, x1, y1, x2, y2) in cand:
+        for (ax, ay, bx, by) in ((x0, y0, x1, y1), (x1, y1, x2, y2), (x2, y2, x0, y0)):
+            if (ay - my) * (by - my) <= 0 and ay != by:
+                t = (my - ay) / (by - ay)
+                xs.append(ax + t * (bx - ax))
+    xs.sort()
+    spans = []
+    for x in xs:
+        if spans and x <= spans[-1][1] + 0.05:
+            spans[-1][1] = x
+        else:
+            spans.append([x, x])
+    return [(a, b) for a, b in spans if b - a > 0.5 and X0 < a < X1]
 
 
 def _q(L, p0, p1, p2, p3, col, both=True):
@@ -354,19 +429,26 @@ def wall_runs(name, za, ybot, ytop, col, gaps, step=8.0):
 
 
 def main():
+    # The footway keeps the ramped mouth treatment for now. The outline-driven cut was tried on
+    # 12 December and did not clear the steps: the town's carriageway in the three metre band is a
+    # ribbon of long thin triangles with pinholes in it, and the kerb faces along the resulting edge
+    # measured 0.10 to 0.145 m, worse than the ramp's 0.095. The mouths are parked by Main's order
+    # and come back after 11:00 with a proper cutting rather than a rasterised one.
     grid_mouths('ground_pavement', X0, X1, Z_TOWN, Z_FOOT1, foot_y, foot_c, 8.0, MOUTH_SPANS)
     f, c = const(Y_ROAD, ROAD_C)
     grid('road_surface_coast', X0, X1, Z_FOOT1, Z_ROAD1, f, road_c, 8.0)
     f, c = const(Y_WALK, PAVE)
     grid('ground_pavement', X0, X1, Z_ROAD1, Z_ESP1, f, pave_c, 8.0)
     # the promenade deck, where the boardwalk band used to be a flat band of pavement
-    f, c = const(DECK_Y, PAVE)
-    grid('ground_pavement', X0, X1, Z_ESP1, Z_BOARD1, f, pave_c, 8.0)
+    def deck_c(x, z):
+        k = 0.93 + 0.13 * hash01(math.floor(x / 2.7), math.floor(z / 2.7), 6.1)
+        return tuple(c * k for c in DECK_C)
+    f, c = const(DECK_Y, DECK_C)
+    grid('ground_pavement', X0, X1, Z_ESP1, Z_BOARD1, f, deck_c, 2.0)
     grid('ground_sand', X0, X1, Z_BOARD1, Z_SAND1, sand_y, sand_c, 6.0)
 
     # --- the sea wall, the deck's north wall, and the flights ---------------------------------
-    WALL_C = (0.360, 0.320, 0.255)
-    TREAD_C = (0.395, 0.345, 0.265)
+    TREAD_C = (0.430, 0.408, 0.370)
     sand_gaps = [(x - FLIGHT_W / 2.0, x + FLIGHT_W / 2.0) for x in SAND_FLIGHTS]
     esp_gaps = [(x - MOUTH_FLIGHT_W / 2.0, x + MOUTH_FLIGHT_W / 2.0) for x in ESP_FLIGHTS]
     wall_runs('street_props_seawall', Z_BOARD1, Y_SAND_TOP, DECK_Y, WALL_C, sand_gaps)
@@ -453,10 +535,59 @@ def main():
     # The sea runs to 2 km, not to 314 m. At 314 m the -2.0 backstop took over and the frame read
     # as a teal band laid across a field: sand, a strip of water, then earth to the horizon. The
     # far water is one flat tone on 60 m cells, because 11 m bands at 2 km alias into noise.
-    grid('water_coast', X0, X1, Z_SAND1, Z_SAND1 + 40.0, water_y, water_c, 6.0)
-    grid('water_coast', X0, X1, Z_SAND1 + 40.0, Z_SAND1 + 240.0, water_y, water_c, 24.0)
-    grid('water_coast', X0, X1, Z_SAND1 + 240.0, Z_SAND1 + 5000.0, water_y,
-         const(WATER_C, tuple(c * 0.96 for c in WATER_C))[1], 250.0)
+    # --- the sea: an irregular shoreline, depth off the shore, and a foam line ----------------
+    # The frame Main looked at showed two flat planes meeting at a razor edge: one beige, one teal.
+    # A sea reads as a sea from above because it has depth and a tide line, not because its colour
+    # is right, so the surface now carries three things it did not: a shoreline that wanders a few
+    # metres over a hundred, a colour that runs from pale turquoise at the edge to the deep tone
+    # forty metres out, and a foam band two to four rows wide hugging the edge.
+    def zw(x):
+        """The waterline, wandering. Two long swells and one short, all a few metres."""
+        return Z_SAND1 + 1.5 * math.sin(x / 37.0) + 0.8 * math.sin(x / 11.0 + 1.3) \
+            + 0.35 * math.sin(x / 4.3 + 2.7)
+
+    def water_y2(x, z):
+        d = z - zw(x)
+        return WATER_BASE + 0.030 * math.sin(max(0.0, d) * 0.42) + 0.018 * math.sin(max(0.0, d) * 0.97 + 2.1)
+
+    SHALLOW = (0.170, 0.430, 0.430)
+    FOAM = (0.840, 0.870, 0.860)
+
+    def water_c2(x, z):
+        d = z - zw(x)
+        if d < 0.0:
+            d = 0.0
+        if d < 2.6:
+            # foam, with a ragged edge: the band's last row is broken up along x so the foam does
+            # not end on a ruled line of its own
+            rag = 0.55 + 0.45 * hash01(math.floor(x / 1.7), 0.0, 9.1)
+            if d < 1.2 or rag > 0.35:
+                k = 0.94 + 0.10 * hash01(math.floor(x / 2.2), math.floor(z / 1.1), 2.9)
+                return tuple(min(1.0, c * k) for c in FOAM)
+        t = min(1.0, d / 40.0) ** 0.75
+        base = tuple(SHALLOW[i] * (1 - t) + WATER_C[i] * t for i in range(3))
+        # bands: tight near the edge, loose further out, so the stripes do not read as a ladder
+        period = 2.0 + 9.0 * t
+        k = 0.94 + 0.12 * hash01(math.floor(d / period), 0.0, 4.4)
+        return tuple(min(1.0, c * k) for c in base)
+
+    ROWS = [0.0, 0.7, 1.3, 2.0, 2.8, 3.8, 5.0, 6.5, 8.5, 11.0, 14.0, 18.0, 23.0, 29.0, 36.0,
+            44.0, 54.0, 66.0, 80.0, 98.0, 120.0, 150.0, 190.0, 240.0, 320.0, 420.0, 560.0,
+            750.0, 1000.0, 1400.0, 2000.0, 3000.0, 5000.0]
+    _Lw0 = layer('water_coast')
+    _nwx = int(round((X1 - X0) / 8.0))
+    _base = len(_Lw0['v'])
+    for _j, _r in enumerate(ROWS):
+        for _i in range(_nwx + 1):
+            _x = X0 + (X1 - X0) * _i / _nwx
+            _z = zw(_x) + _r
+            _Lw0['v'].append((_x, water_y2(_x, _z), _z))
+            _Lw0['c'].append(water_c2(_x, _z))
+    for _j in range(len(ROWS) - 1):
+        for _i in range(_nwx):
+            a = _base + _j * (_nwx + 1) + _i
+            b, c_, d_ = a + 1, a + _nwx + 1, a + _nwx + 2
+            _Lw0['i'].extend((a, d_, b, a, c_, d_))
     # The shore edge: a skirt from the water surface down past the backstop ring, so the sea is
     # a body of water with an edge and not a sheet lying on the ground. Both windings, because a
     # vertical face's facing is not promised by the renderer.

@@ -16,6 +16,7 @@ Usage: python3 work/probe_mouths.py
 """
 import json
 import pickle
+import sys
 import struct
 
 import numpy as np
@@ -124,7 +125,8 @@ def main():
     # that takes the highest surface at a point would measure the umbrella instead of the beach.
     GROUND = ('ground_pavement', 'ground_sand', 'road_surface_coast', 'water_coast',
               'kerb_and_shoulder', 'street_props_seawall')
-    A = flat_tris(glb_tris('work/coast_strip.glb', GROUND) + town_tris('tris_fx_base.pkl', (0, 1, 2)))
+    strip_path = sys.argv[1] if len(sys.argv) > 1 else 'work/coast_strip.glb'
+    A = flat_tris(glb_tris(strip_path, GROUND) + town_tris('tris_fx_base.pkl', (0, 1, 2)))
     print('near-horizontal triangles in play: %d' % len(A))
     worst = 0.0
     for k, (a, b) in enumerate(MOUTH_SPANS, 1):
