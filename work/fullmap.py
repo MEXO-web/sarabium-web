@@ -56,6 +56,7 @@ def _desat(c, t=0.35):
 _VALS = (0.66, 0.82, 1.00, 1.18, 1.34)
 FACADES = tuple(tuple(round(_desat(c)[i] * _VALS[k], 4) for i in range(3))
                 for k, c in enumerate(_FAC_RAW))
+TOWER_COL = (0.215, 0.235, 0.265)  # downtown: cool blue-grey against the warm stucco
 G1 = (0.1750, 0.1720, 0.1680)  # asphalt: measured mean 0.2333 held, chroma raised to S 0.145
 G2 = (0.331, 0.254, 0.133)     # pavement mr_pav #9c8a66, boardwalk, median
 # Height field: a city is taller toward its centre and lower toward the water. Storey counts
@@ -724,19 +725,19 @@ T1 = time.time()
 import math as _math
 _TOWER_C = (961.7, -973.1)
 _towers = 0
-for _k in range(14):
+for _k in range(9):
     _ang = _k * 2.399963229728653          # golden angle: a deterministic spread
-    _rad = 70.0 + 26.0 * (_k % 5) + 16.0 * (_k // 5)
+    _rad = 40.0 + 14.0 * (_k % 5) + 10.0 * (_k // 5)
     _tx = _TOWER_C[0] + _rad * _math.cos(_ang)
     _ty = _TOWER_C[1] + _rad * _math.sin(_ang)
     _w = 24.0 + 6.0 * ((_k * 7) % 3)   # a tower needs a footprint, not a mast
-    _st = 11 + (_k * 5) % 9                # 11 to 19 storeys on 3.5 m floors
+    _st = 18 + (_k * 3) % 9                # 18 to 26 storeys on 3.5 m floors
     _h = _st * FLOOR_B
-    box(_tx - _w / 2, _tx + _w / 2, _ty - _w / 2, _ty + _w / 2, 0.0, _h, G3)
+    box(_tx - _w / 2, _tx + _w / 2, _ty - _w / 2, _ty + _w / 2, 0.0, _h, TOWER_COL)
     box(_tx - _w / 2 + 3.0, _tx + _w / 2 - 3.0, _ty - _w / 2 + 3.0, _ty + _w / 2 - 3.0,
-        _h, _h + 7.0, G3)                  # a set-back cap so it is not a plain extrusion
+        _h, _h + 7.0, TOWER_COL)           # a set-back cap so it is not a plain extrusion
     _towers += 1
-print("downtown cluster: %d towers, tallest %.0f m" % (_towers, (11 + 8) * FLOOR_B + 7.0))
+print("downtown cluster: %d towers, tallest %.0f m" % (_towers, (18 + 8) * FLOOR_B + 7.0))
 
 ALPHA = np.array([v[4] for v in V], np.float32)
 print("triangles %d  (built in %.1f s)" % (len(V), T1 - T0))

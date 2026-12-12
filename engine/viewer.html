@@ -132,7 +132,8 @@ scene.add(skyDome);
 
 // --- window bands: a darker band per storey, applied to the facade materials only ---
 const FACADE_COLS = [[0.2952,0.1777,0.0893],[0.2676,0.1205,0.0869],[0.5218,0.4757,0.3827],
-                     [0.1765,0.1704,0.1344],[0.4134,0.3751,0.3263]];
+                     [0.1765,0.1704,0.1344],[0.4134,0.3751,0.3263],
+                     [0.225,0.25,0.275]];   // downtown cool family, banded too
 const STOREY = 3.6;
 function isFacade(c){
   for (const f of FACADE_COLS) {
