@@ -492,3 +492,24 @@ The moon, when it is built: about 4 degrees across at a default camera (measured
 720 px frame, and 102 px in a zoomed one), drawn with phases, disc peak (169, 178, 204), and a
 light colour near 0.3 : 0.5 : 1 at roughly 0.2 percent of noon intensity. The disc is near white
 and the light it casts is blue; they are two different numbers in the shipped game.
+
+## Naming a new layer for the shipping renderer (12 Dec, from look.js)
+
+The renderer classifies every mesh and material by NAME, and anything unrecognised is lit by a
+rule guessed from the geometry (a wall gets wall grain and a ground band). So a layer's name is
+not cosmetic: it decides the material recipe. The two rules, quoted from `/tmp/sarabium-web/src/look.js`:
+
+    const MAP_LAYER = /^(ground|road_surface|kerb|railway|water|buildings|signs|crossing|street_props|prop)/;
+    const FLAT_MAT  = /(ground|road|kerb|railway|water|pavement|sidewalk|asphalt|paint|backstop)/;
+
+- The prop rule is anchored at the start (`PROP_NODE = /^(street_props|prop)/`), so the prefix has
+  to BE the prefix, not contain it.
+- A layer called `beach` or `sand` matches neither regex and is lit as a wall. Sand ships as
+  `ground_sand`; umbrellas, loungers and people ship as `street_props_coast`.
+- `pavement`, `sidewalk`, `asphalt` and `paint` are on the flat list, so an esplanade layer named
+  `pavement_esplanade` is treated as a floor, which is right.
+- Custom GLSL has a hook: look.js already calls `onBeforeCompile` for wall and prop materials, so
+  the coast's sett paving and sand grain can attach the same way they do in engine/viewer.html.
+
+Anything the coast ships as a separate file must follow these names from the first export, or it
+renders in the wrong recipe and the frame lies about the file.
