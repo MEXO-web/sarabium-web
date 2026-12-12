@@ -59,6 +59,7 @@ def _desat(c, t=0.35):
 _VALS = (0.66, 0.82, 1.00, 1.18, 1.34)
 FACADES = tuple(tuple(round(_desat(c)[i] * _VALS[k], 4) for i in range(3))
                 for k, c in enumerate(_FAC_RAW))
+MARK_C = (0.520, 0.500, 0.430)  # painted line on asphalt: flat, no kerb
 TOWER_COL = (0.215, 0.235, 0.265)  # downtown: cool blue-grey against the warm stucco
 G1 = (0.1750, 0.1720, 0.1680)  # asphalt: measured mean 0.2333 held, chroma raised to S 0.145
 G2 = (0.331, 0.254, 0.133)     # pavement mr_pav #9c8a66, boardwalk, median
@@ -92,7 +93,7 @@ G0 = (0.300, 0.296, 0.286)   # block interior ground
 G8 = (0.330, 0.322, 0.312)   # floor reveal band: same grey family, a shade darker so it
                              # reads as a line at any angle, no material
 WATER = (0.120, 0.290, 0.430)
-COLS = [G0, G1, G2, G3, G4, G5, G6, G7, WATER, G8]
+COLS = [G0, G1, G2, G3, G4, G5, G6, G7, WATER, G8, MARK_C]
 
 V = []
 
@@ -358,7 +359,8 @@ edges = [-HALF] + [v for m in merged for v in (m[0] - 8.0, m[1] + 8.0)] + [HALF]
 for i in range(0, len(edges) - 1, 2):
     ya, yb = edges[i], edges[i + 1]
     if yb - ya > 1.0:
-        box(MED_X0, MED_X1, ya, yb, 0.0, KERB, G2)
+        # painted median: flat paint on the asphalt, 8 mm up so it never z-fights
+        flatgrid(MED_X0, MED_X1, ya, yb, 0.008, MARK_C, 40.0)
 print("coast road junctions (T mouths): %d" % len(merged))
 
 # --- road ribbons ------------------------------------------------------------
@@ -756,22 +758,22 @@ print("downtown cluster: %d towers, tallest %.0f m" % (_towers, (18 + 8) * FLOOR
 # --- palms along the promenade ----------------------------------------------------------
 # The boulevard frame is road, frontage, promenade, beach, sea. Without anything standing on
 # the promenade the middle of that frame is empty and the light has nothing to fall across.
-PALM_C = (0.045, 0.105, 0.040)
-TRUNK_C = (0.150, 0.115, 0.080)
+PALM_C = (0.075, 0.150, 0.055)   # lit frond green
+TRUNK_C = (0.330, 0.275, 0.205)  # pale trunk, not a dark stick
 COLS.extend([PALM_C, TRUNK_C])
 _prng = random.Random(771)
 _palms = 0
 for _py in range(-700, 701, 16):
     _px = BW_X0 + 2.0
     _py += _prng.uniform(-3.0, 3.0)
-    _h = _prng.uniform(6.0, 9.0)
-    box(_px - 0.17, _px + 0.17, _py - 0.17, _py + 0.17, KERB, _h, TRUNK_C)
+    _h = _prng.uniform(7.5, 11.0)
+    box(_px - 0.26, _px + 0.26, _py - 0.26, _py + 0.26, KERB, _h, TRUNK_C)
     for _k in range(8):
         _a = _k * 6.2832 / 8.0 + _prng.uniform(-0.22, 0.22)
-        _L = _prng.uniform(2.4, 3.4)
+        _L = _prng.uniform(3.6, 4.8)
         _dx, _dy = _math.cos(_a), _math.sin(_a)
         _ex, _ey = _px + _dx * _L, _py + _dy * _L
-        _nx, _ny = -_dy * 0.30, _dx * 0.30
+        _nx, _ny = -_dy * 0.52, _dx * 0.52
         _mz = _h + 0.35
         quad((_px, _py, _h), (_px + _nx, _py + _ny, _mz),
              (_ex + _nx * 0.5, _ey + _ny * 0.5, _h - 0.75), (_ex, _ey, _h - 0.95), PALM_C)

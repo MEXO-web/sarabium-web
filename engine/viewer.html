@@ -182,6 +182,23 @@ function sandify(mat, base) {
       vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
       return mix(mix(h21(i), h21(i+vec2(1,0)), u.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), u.x), u.y);
     }`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        {
+          // Wind ripples. A colour pattern cannot do this; the surface has to shade like a
+          // rippled bed. Gradients of two sine fields in world metres, rotated against each
+          // other, perturbed into view space.
+          // Small, and only near the camera: at 0.62 m wavelength a full-strength perturbation
+          // turns the beach into a ploughed field and aliases into moire past ~40 m.
+          float fade = 1.0 - smoothstep(18.0, 60.0, distance(vWp, cameraPosition));
+          float k1 = 6.2832/0.38;
+          float r1 = cos(k1*(vWp.x*0.92 + vWp.y*0.39));
+          float k2 = 6.2832/0.93;
+          float r2 = cos(k2*(vWp.x*0.55 - vWp.y*0.83) + 1.1);
+          float amp = 0.0045;
+          vec3 rip = vec3(-amp*k1*0.92*r1 - amp*0.5*k2*0.55*r2,
+                          -amp*k1*0.39*r1 + amp*0.5*k2*0.83*r2, 0.0);
+          normal = normalize(normal + (viewMatrix * vec4(rip, 0.0)).xyz * fade * 1.0);
+        }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         {
           float d2 = clamp((vWp.x - (${COAST_X.toFixed(1)})) / 7.0, 0.0, 1.0);
@@ -274,6 +291,10 @@ const waterMat = new THREE.ShaderMaterial({
       vec3 shallow = vec3(0.055, 0.330, 0.360);
       rgb += shallow * (a * (1.0 - a)) * 3.4 * exp(-col_m/1.1);
       rgb += vec3(0.42, 0.62, 0.66) * clamp(hgt * 14.0, 0.0, 1.0) * 0.10 * a;
+      // breaking crests: where the surface is high and steep, break it white, in patches so
+      // it does not read as a uniform sparkle
+      float brk = smoothstep(0.55, 0.95, hgt*26.0) * (0.40 + 0.60*vn(w*0.35 + 17.0));
+      rgb += vec3(0.90, 0.94, 0.96) * brk * 0.45 * a;
       // foam: broken white edge along the shore
       float sw = sin(w.y*0.55 + w.x*0.22)*0.5 + sin(w.y*1.7 - w.x*0.61)*0.3;
       sw += (fract(sin(dot(vec2(w.x*2.6, w.y*2.6), vec2(12.9898,78.233)))*43758.5453) - 0.5)*0.9;
