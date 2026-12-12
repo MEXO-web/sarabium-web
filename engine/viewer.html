@@ -48,13 +48,17 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+// Atmosphere on the geometry, not only on the water. Without this the city never fades with
+// distance and the downtown reads as a black silhouette down a long road.
+const FOG_COL = new THREE.Color(0.82, 0.77, 0.68);
+scene.fog = new THREE.Fog(FOG_COL, 500, 1700);
 const camera = new THREE.PerspectiveCamera(FOV, W / H, 0.5, 9000);
 camera.up.set(0, 0, 1);                       // the generator is Z-up; keep the data as-is
 camera.position.copy(EYE);
 camera.lookAt(TGT);
 
 // --- lighting: one directional sun plus sky ambient (GTA V graphics study) ---
-const sun = new THREE.DirectionalLight(0xffe6c0, 2.9);
+const sun = new THREE.DirectionalLight(0xffe6c0, num('sun_i', 3.15));
 sun.position.copy(SUNDIR).multiplyScalar(600).add(TGT);
 sun.target.position.copy(TGT);
 sun.castShadow = true;
@@ -70,7 +74,10 @@ sc.updateProjectionMatrix();
 sun.shadow.bias = -0.00015;
 sun.shadow.normalBias = 0.04;
 scene.add(sun, sun.target);
-const hemi = new THREE.HemisphereLight(0xc2cfda, 0x7d6c52, 2.5);
+// Ambient is set by measurement, not taste: the owner's reference has its darkest 5 percent at
+// (38,32,24) and a median of (129,126,114). At hemisphere 2.5 this frame measured darkest 5
+// percent (80,78,66) and median (187,170,145) - flat and two stops bright in the shadows.
+const hemi = new THREE.HemisphereLight(0xc2cfda, 0x7d6c52, num('hemi_i', 1.45));
 scene.add(hemi);
 
 // --- sky: gradient + sun glow + a scattered cloud layer ---------------------
@@ -212,9 +219,9 @@ const waterMat = new THREE.ShaderMaterial({
   blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   uniforms: {
     uSun: { value: SUNDIR },
-    uSunCol: { value: new THREE.Vector3(1.0, 0.96, 0.88) },
-    uHor: { value: new THREE.Vector3(0.82, 0.77, 0.68) },
-    uZen: { value: new THREE.Vector3(0.16, 0.34, 0.66) },
+    uSunCol: { value: new THREE.Vector3(1.00, 0.90, 0.74) },
+    uHor: { value: new THREE.Vector3(0.88, 0.82, 0.71) },
+    uZen: { value: new THREE.Vector3(0.34, 0.50, 0.66) },
     uDeep: { value: new THREE.Vector3(0.075, 0.190, 0.235) },
     uFog: { value: new THREE.Vector3(0.82, 0.77, 0.68) },
     uFogNear: { value: 500.0 }, uFogFar: { value: 1700.0 },
@@ -285,7 +292,7 @@ const waterMat = new THREE.ShaderMaterial({
 const loader = new GLTFLoader();
 loader.load('../work/full_blockout.glb', (gltf) => {
   const root = gltf.scene;
-  let prims = 0, tris = 0, sandMats = 0, waterMats = 0, facadeMats = 0;
+  let prims = 0, tris = 0, sandMats = 0, waterMats = 0, facadeMats = 0, asphaltMats = 0;
   root.traverse((o) => {
     if (!o.isMesh) return;
     const geos = o.geometry.groups && o.geometry.groups.length && Array.isArray(o.material) ? o.material : [o.material];
@@ -301,7 +308,11 @@ loader.load('../work/full_blockout.glb', (gltf) => {
         mat = sandify(new THREE.MeshStandardMaterial({ color: c, roughness: 0.97, metalness: 0.0, flatShading: true }), c);
         sandMats++;
       } else {
-        mat = new THREE.MeshStandardMaterial({ color: c, roughness: 0.94, metalness: 0.0, flatShading: true });
+        const isAsphalt = Math.abs(c.r - 0.175) < 0.03 && Math.abs(c.g - 0.172) < 0.03
+                          && Math.abs(c.b - 0.168) < 0.03;
+        mat = new THREE.MeshStandardMaterial({ color: c, roughness: isAsphalt ? 0.97 : 0.94,
+                                               metalness: 0.0, flatShading: true });
+        if (isAsphalt) { mat.envMapIntensity = 0.0; asphaltMats++; }
         if (isFacade(c)) { bandify(mat); facadeMats++; }
       }
       const mesh = new THREE.Mesh(o.geometry, mat);

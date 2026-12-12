@@ -30,7 +30,10 @@ ROAD_MAIN = 21.0; LANE_W = 3.5; PARK_W = 2.5; MEDIAN_W = 2.0
 ROAD_CROSS = 14.0; ROAD_CROSS2 = 13.0
 PAVE_MAIN = 4.0; PAVE_SHOP = 3.0
 KERB = 0.15
-BOARDWALK = 5.0; SAND_RUN = 25.0; SEA_Z = -0.05; SAND_TOP = 0.35
+BOARDWALK = 5.0; SAND_RUN = 40.0; SEA_Z = -0.05; SAND_TOP = 0.12
+# 40 m of sand plus the 5 m promenade puts the promenade edge 45 m from the waterline,
+# which is the owner's reference range. The sand top sits just under the promenade slab so
+# the promenade is above the beach and not buried in it.
 FLOOR_F = 4.0; FLOOR_B = 3.5
 DOOR_H = 2.2; DOOR_W = 1.0
 BAND_H = 0.10; BAND_P = 0.03
@@ -317,6 +320,17 @@ flatgrid(-HALF, BED_X0, -HALF, HALF, BED_Z, G5, 15.0)  # 15 m: 795/15=53 and 300
 # deep bed ends exactly on BED_X0 and never overshoots into the slope (overshoot = coplanar overlap = z-fight teeth)
 # boardwalk and beach-side pavement, continuous
 flatgrid(BW_X0, BW_X1, -HALF, HALF, KERB, G2, 40.0, 1.0, True)
+# promenade seaward edge: a 0.45 m wall with a 6 m ramp mouth every 40 m, so the beach has a
+# hard edge behind it and you can walk down to the sand
+PROM_WALL = 0.45; PROM_T = 0.35; RAMP_RUN = 3.0; RAMP_W = 6.0; PROM_PERIOD = 40.0
+_nseg = int(2 * HALF / PROM_PERIOD)
+for _i in range(_nseg):
+    _ya = -HALF + PROM_PERIOD * _i; _yb = _ya + PROM_PERIOD - RAMP_W
+    box(BW_X0, BW_X0 + PROM_T, _ya, _yb, KERB, KERB + PROM_WALL, G2)
+    _ry = _yb
+    quad((BW_X0 - RAMP_RUN, _ry, SAND_TOP), (BW_X0, _ry, KERB),
+         (BW_X0, _ry + RAMP_W, KERB), (BW_X0 - RAMP_RUN, _ry + RAMP_W, SAND_TOP), G2)
+
 flatgrid(PW_X0, PW_X1, -HALF, HALF, KERB, G2, 40.0)
 
 # --- coastal road: 21.0 m with a reserved median, broken at each junction ----
@@ -738,6 +752,33 @@ for _k in range(9):
         _h, _h + 7.0, TOWER_COL)           # a set-back cap so it is not a plain extrusion
     _towers += 1
 print("downtown cluster: %d towers, tallest %.0f m" % (_towers, (18 + 8) * FLOOR_B + 7.0))
+
+# --- palms along the promenade ----------------------------------------------------------
+# The boulevard frame is road, frontage, promenade, beach, sea. Without anything standing on
+# the promenade the middle of that frame is empty and the light has nothing to fall across.
+PALM_C = (0.045, 0.105, 0.040)
+TRUNK_C = (0.150, 0.115, 0.080)
+COLS.extend([PALM_C, TRUNK_C])
+_prng = random.Random(771)
+_palms = 0
+for _py in range(-700, 701, 16):
+    _px = BW_X0 + 2.0
+    _py += _prng.uniform(-3.0, 3.0)
+    _h = _prng.uniform(6.0, 9.0)
+    box(_px - 0.17, _px + 0.17, _py - 0.17, _py + 0.17, KERB, _h, TRUNK_C)
+    for _k in range(8):
+        _a = _k * 6.2832 / 8.0 + _prng.uniform(-0.22, 0.22)
+        _L = _prng.uniform(2.4, 3.4)
+        _dx, _dy = _math.cos(_a), _math.sin(_a)
+        _ex, _ey = _px + _dx * _L, _py + _dy * _L
+        _nx, _ny = -_dy * 0.30, _dx * 0.30
+        _mz = _h + 0.35
+        quad((_px, _py, _h), (_px + _nx, _py + _ny, _mz),
+             (_ex + _nx * 0.5, _ey + _ny * 0.5, _h - 0.75), (_ex, _ey, _h - 0.95), PALM_C)
+        quad((_px, _py, _h), (_ex, _ey, _h - 0.95),
+             (_ex - _nx * 0.5, _ey - _ny * 0.5, _h - 0.75), (_px - _nx, _py - _ny, _mz), PALM_C)
+    _palms += 1
+print("promenade palms: %d" % _palms)
 
 ALPHA = np.array([v[4] for v in V], np.float32)
 print("triangles %d  (built in %.1f s)" % (len(V), T1 - T0))
