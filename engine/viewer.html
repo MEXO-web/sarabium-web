@@ -27,7 +27,7 @@ const EYE = new THREE.Vector3(num('ex', -628), num('ey', -8), num('ez', 1.62));
 const TGT = new THREE.Vector3(num('tx', -700), num('ty', -14), num('tz', -0.55));
 const FOV = num('fov', 65);
 const EXPOSURE = num('exposure', 1.2);
-const SUN_AZ = num('sun_az', 265), SUN_EL = num('sun_el', 22);
+const SUN_AZ = num('sun_az', 258), SUN_EL = num('sun_el', 13);
 
 // Frame constants the generator authored (must match work/fullmap.py).
 const COAST_X = num('coast_x', -625.0);   // waterline
@@ -54,7 +54,7 @@ camera.position.copy(EYE);
 camera.lookAt(TGT);
 
 // --- lighting: one directional sun plus sky ambient (GTA V graphics study) ---
-const sun = new THREE.DirectionalLight(0xfff4e0, 2.4);
+const sun = new THREE.DirectionalLight(0xffe6c0, 2.9);
 sun.position.copy(SUNDIR).multiplyScalar(600).add(TGT);
 sun.target.position.copy(TGT);
 sun.castShadow = true;
@@ -64,7 +64,7 @@ sc.near = 1; sc.far = 2600; sc.left = -260; sc.right = 260; sc.top = 260; sc.bot
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.25;
 scene.add(sun, sun.target);
-const hemi = new THREE.HemisphereLight(0xa9c4e8, 0x6d6455, 3.4);
+const hemi = new THREE.HemisphereLight(0xc2cfda, 0x7d6c52, 2.5);
 scene.add(hemi);
 
 // --- sky: gradient + sun glow + a scattered cloud layer ---------------------
@@ -72,9 +72,9 @@ const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
   uniforms: {
     uSun: { value: SUNDIR },
-    uSunCol: { value: new THREE.Vector3(1.0, 0.96, 0.88) },
-    uHor: { value: new THREE.Vector3(0.62, 0.72, 0.85) },
-    uZen: { value: new THREE.Vector3(0.16, 0.34, 0.66) },
+    uSunCol: { value: new THREE.Vector3(1.00, 0.90, 0.74) },
+    uHor: { value: new THREE.Vector3(0.88, 0.82, 0.71) },
+    uZen: { value: new THREE.Vector3(0.34, 0.50, 0.66) },
   },
   vertexShader: `
     varying vec3 vDir;
@@ -93,7 +93,9 @@ const skyMat = new THREE.ShaderMaterial({
       float t = pow(clamp(el/0.55, 0.0, 1.0), 0.65);
       vec3 col = mix(uHor, uZen, t);
       float cosang = dot(d, uSun);
-      col += uSunCol * (exp((cosang-1.0)*14.0)*0.22 + exp((cosang-1.0)*6000.0)*1.5);
+      // a low sun sits in a warm, diffuse glow; a hard white disc at 13 degrees reads as a
+      // headlight, so the disc is dimmer and the bloom around it is wider
+      col += uSunCol * (exp((cosang-1.0)*9.0)*0.34 + exp((cosang-1.0)*2600.0)*0.85);
       col += vec3(0.10) * exp(-el*9.0);
       // haze band: the sky softens into the sea instead of cutting into it
       col = mix(uHor * 1.04, col, smoothstep(0.0, 0.085, el));
@@ -121,6 +123,36 @@ const skyMat = new THREE.ShaderMaterial({
 });
 const skyDome = new THREE.Mesh(new THREE.SphereGeometry(4200, 32, 20), skyMat);
 scene.add(skyDome);
+
+// --- window bands: a darker band per storey, applied to the facade materials only ---
+const FACADE_COLS = [[0.2952,0.1777,0.0893],[0.2676,0.1205,0.0869],[0.5218,0.4757,0.3827],
+                     [0.1765,0.1704,0.1344],[0.4134,0.3751,0.3263]];
+const STOREY = 3.6;
+function isFacade(c){
+  for (const f of FACADE_COLS) {
+    if (Math.abs(c.r-f[0])<0.03 && Math.abs(c.g-f[1])<0.03 && Math.abs(c.b-f[2])<0.03) return true;
+  }
+  return false;
+}
+function bandify(mat){
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWb;\nvarying vec3 vWn;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWb = (modelMatrix * vec4(transformed,1.0)).xyz;\nvWn = normalize(mat3(modelMatrix) * normal);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWb;\nvarying vec3 vWn;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          // walls only: a roof seen from the air must not carry window bands
+          float wall = 1.0 - smoothstep(0.45, 0.75, abs(vWn.z));
+          float f = fract(vWb.z / ${STOREY.toFixed(2)});
+          float win = smoothstep(0.30, 0.34, f) * (1.0 - smoothstep(0.72, 0.76, f));
+          win *= wall * step(3.2, vWb.z);
+          diffuseColor.rgb *= mix(1.0, 0.68, win);
+        }`);
+  };
+  mat.needsUpdate = true;
+}
 
 // --- procedural sand tone: grain + wet/dry gradient from surface position ---
 function sandify(mat, base) {
@@ -174,10 +206,10 @@ const waterMat = new THREE.ShaderMaterial({
   uniforms: {
     uSun: { value: SUNDIR },
     uSunCol: { value: new THREE.Vector3(1.0, 0.96, 0.88) },
-    uHor: { value: new THREE.Vector3(0.62, 0.72, 0.85) },
+    uHor: { value: new THREE.Vector3(0.82, 0.77, 0.68) },
     uZen: { value: new THREE.Vector3(0.16, 0.34, 0.66) },
     uDeep: { value: new THREE.Vector3(0.075, 0.190, 0.235) },
-    uFog: { value: new THREE.Vector3(0.62, 0.72, 0.85) },
+    uFog: { value: new THREE.Vector3(0.82, 0.77, 0.68) },
     uFogNear: { value: 500.0 }, uFogFar: { value: 1700.0 },
   },
   vertexShader: `
@@ -222,7 +254,7 @@ const waterMat = new THREE.ShaderMaterial({
       rgb += sky * F * a;
       // sun specular on the wave normal
       vec3 H = normalize(uSun + V);
-      float spec = pow(max(dot(n, H), 0.0), 90.0) * 1.1;
+      float spec = pow(max(dot(n, H), 0.0), 90.0) * 0.55;
       rgb += uSunCol * spec;
       // shallow water reads turquoise: tint peaks where the column is thin, and light the crests
       vec3 shallow = vec3(0.055, 0.330, 0.360);
@@ -246,7 +278,7 @@ const waterMat = new THREE.ShaderMaterial({
 const loader = new GLTFLoader();
 loader.load('../work/full_blockout.glb', (gltf) => {
   const root = gltf.scene;
-  let prims = 0, tris = 0, sandMats = 0, waterMats = 0;
+  let prims = 0, tris = 0, sandMats = 0, waterMats = 0, facadeMats = 0;
   root.traverse((o) => {
     if (!o.isMesh) return;
     const geos = o.geometry.groups && o.geometry.groups.length && Array.isArray(o.material) ? o.material : [o.material];
@@ -263,6 +295,7 @@ loader.load('../work/full_blockout.glb', (gltf) => {
         sandMats++;
       } else {
         mat = new THREE.MeshStandardMaterial({ color: c, roughness: 0.94, metalness: 0.0, flatShading: true });
+        if (isFacade(c)) { bandify(mat); facadeMats++; }
       }
       const mesh = new THREE.Mesh(o.geometry, mat);
       if (o.geometry.index) tris += o.geometry.index.count / 3;

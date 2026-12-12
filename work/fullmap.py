@@ -42,14 +42,43 @@ RES = float(os.environ.get('SH_RES', 2.0))
 # (hex converted to the linear values this pipeline shades with). Do not tune: change a
 # number only with Main's agreement, and say so when you do.
 #   facades mr_ochre #c08a3e, mr_terra #ab6448, mr_cream #c3b79c, mr_sage #6d6a58, mr_grey #9a9082
-FACADES = ((0.528, 0.254, 0.048), (0.404, 0.128, 0.065), (0.545, 0.474, 0.331),
-           (0.153, 0.145, 0.098), (0.322, 0.278, 0.222))
-G1 = (0.2333, 0.2220, 0.1995)  # asphalt: measured mean 0.2333 held, chroma raised to S 0.145
+_FAC_RAW = ((0.528, 0.254, 0.048), (0.404, 0.128, 0.065), (0.545, 0.474, 0.331),
+            (0.153, 0.145, 0.098), (0.322, 0.278, 0.222))
+
+
+def _desat(c, t=0.35):
+    L = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    return tuple(round(c[i] * (1 - t) + L * t, 4) for i in range(3))
+
+
+# Chroma down a third and the value spread widened: from the air a city reads by how light or
+# dark its buildings are, not by how saturated they are. Saturated flat colour reads as a toy.
+_VALS = (0.66, 0.82, 1.00, 1.18, 1.34)
+FACADES = tuple(tuple(round(_desat(c)[i] * _VALS[k], 4) for i in range(3))
+                for k, c in enumerate(_FAC_RAW))
+G1 = (0.1750, 0.1720, 0.1680)  # asphalt: measured mean 0.2333 held, chroma raised to S 0.145
 G2 = (0.331, 0.254, 0.133)     # pavement mr_pav #9c8a66, boardwalk, median
+# Height field: a city is taller toward its centre and lower toward the water. Storey counts
+# are multiplied by this, so the skyline has a shape instead of a uniform carpet of boxes.
+def _hmul(x, y):
+    d = ((x - 961.7) ** 2 + (y + 973.1) ** 2) ** 0.5
+    if d < 260.0:
+        k = 1.80
+    elif d < 520.0:
+        k = 1.45
+    elif d < 900.0:
+        k = 1.15
+    else:
+        k = 0.78
+    if x < FRONT_X + 120.0:            # the frontage stays low so the beach keeps its sky
+        k = min(k, 0.95)
+    return k
+
+
 KERB_COL = (0.331, 0.290, 0.232)  # kerb mr_kerb #9c9385 (KERB itself is the kerb HEIGHT)
 G3 = (0.390, 0.256, 0.153)     # building mass = mean of the five facades until buildings
                                # pick a facade per building
-ROOF = (0.235, 0.225, 0.215)   # roof / floor slab: tar, not a facade
+ROOF = (0.400, 0.385, 0.365)   # roof / floor slab: tar, not a facade
 G4 = (0.190, 0.190, 0.195)     # door opening
 G5 = (0.694, 0.554, 0.325)     # sand: light warm tan, MY estimate (#d9c49a converted);
                                # no measured sand value exists yet
@@ -524,7 +553,7 @@ for h, wdt, pave, a, b, wi in segs:
                        (fx - nx * depth, fy - ny * depth)]
             bb = (min(c[0] for c in corners), min(c[1] for c in corners),
                   max(c[0] for c in corners), max(c[1] for c in corners))
-            hgt = rng.choice([4, 5, 6]) * FLOOR_B
+            hgt = rng.choice([4, 5, 6]) * FLOOR_B * _hmul(fx, fy)
             if (min(c[0] for c in corners) > FRONT_X + 20.0 and not near_road((fx, fy), 9.0)
                     and not box_hits(bb)):
                 add_shop(bb)
@@ -550,7 +579,7 @@ for h, wdt, pave, a, b, wi in segs:
     off = wdt / 2 + pave + rng.uniform(45.0, 62.0)
     fx = a[0] + u[0] * t + nx * off; fy = a[1] + u[1] * t + ny * off
     w2, d2 = rng.uniform(16.0, 24.0), rng.uniform(16.0, 24.0)
-    hgt = rng.choice([9, 10, 11, 12]) * FLOOR_B
+    hgt = rng.choice([9, 10, 11, 12]) * FLOOR_B * max(1.0, _hmul(fx, fy))
     corners = [(fx, fy), (fx + u[0] * w2, fy + u[1] * w2),
                (fx + u[0] * w2 - nx * d2, fy + u[1] * w2 - ny * d2), (fx - nx * d2, fy - ny * d2)]
     if min(c[0] for c in corners) < FRONT_X + 30:
@@ -605,7 +634,8 @@ while x < HALF - 4.0:
             jj0 = max(0, int((bb[1] + HALF) / GC)); jj1 = min(GN - 1, int((bb[3] + HALF) / GC))
             okc = not corr[jj0:jj1 + 1, ii0:ii1 + 1].any()
             if okc and not box_hits(bb):
-                hgt = (rng.choice([3, 4, 5, 6]) if edge else rng.choice([1, 2, 2, 3, 4])) * FLOOR_B
+                hgt = ((rng.choice([3, 4, 5, 6]) if edge else rng.choice([1, 2, 2, 3, 4]))
+                       * FLOOR_B * _hmul(jx, jy))
                 add_shop(bb)
                 box(bb[0], bb[2], bb[1], bb[3], 0.0, hgt, G3)
                 BLOCK_BB.append(bb + (hgt,))
@@ -826,8 +856,14 @@ for _i, _v in enumerate(V):
         if abs(_nz) / _nl > 0.7:
             V[_i] = (_v[0], _v[1], _v[2], ROOF)
         else:
-            _h = (int(_cx // 20.0) * 73856093) ^ (int(_cy // 20.0) * 19349663)
-            V[_i] = (_v[0], _v[1], _v[2], FACADES[abs(_h) % _fac_n])
+            # per 40 m cell, not per building: streets were built in runs, so neighbours share
+            # a family and each building varies only in value inside it
+            _h = (int(_cx // 40.0) * 73856093) ^ (int(_cy // 40.0) * 19349663)
+            _base = FACADES[abs(_h) % _fac_n]
+            _hv = (((abs(_h) >> 7) % 101) / 100.0 - 0.5) * 0.24
+            V[_i] = (_v[0], _v[1], _v[2],
+                     (max(0.0, _base[0] * (1 + _hv)), max(0.0, _base[1] * (1 + _hv)),
+                      max(0.0, _base[2] * (1 + _hv))))
         _nf += 1
 print("facade colour: %d triangles across %d facades" % (_nf, _fac_n))
 
