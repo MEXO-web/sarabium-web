@@ -136,15 +136,34 @@ def kerb_face(name, za, ytop, ybot, step=8.0):
 
 def main():
     f, c = const(Y_WALK, PAVE)
-    grid('ground_pavement', X0, X1, Z_FOOT1, Z_TOWN, f, pave_c, 8.0)
+    grid('ground_pavement', X0, X1, Z_TOWN, Z_FOOT1, f, pave_c, 8.0)
     f, c = const(Y_ROAD, ROAD_C)
-    grid('road_surface_coast', X0, X1, Z_ROAD1, Z_FOOT1, f, road_c, 8.0)
+    grid('road_surface_coast', X0, X1, Z_FOOT1, Z_ROAD1, f, road_c, 8.0)
     f, c = const(Y_WALK, PAVE)
-    grid('ground_pavement', X0, X1, Z_ESP1, Z_ROAD1, f, pave_c, 8.0)
-    grid('ground_pavement', X0, X1, Z_BOARD1, Z_ESP1, f, pave_c, 8.0)
-    grid('ground_sand', X0, X1, Z_SAND1, Z_BOARD1, sand_y, sand_c, 6.0)
-    f, c = const(Y_WATER, WATER_C)
-    grid('water_coast', X0, X1, Z_SAND1, Z_SAND1 + 240.0, f, lambda x, z: WATER_C, 20.0)
+    grid('ground_pavement', X0, X1, Z_ROAD1, Z_ESP1, f, pave_c, 8.0)
+    grid('ground_pavement', X0, X1, Z_ESP1, Z_BOARD1, f, pave_c, 8.0)
+    grid('ground_sand', X0, X1, Z_BOARD1, Z_SAND1, sand_y, sand_c, 6.0)
+    # The shipping renderer has no water shader: look.js only sets roughness 0.22 and an
+    # environment intensity on anything named water, so a flat plane reads as glass and fine
+    # normal detail would alias into white speckle at a grazing angle. The sea therefore
+    # carries its structure in geometry and vertex colour: bands 9 to 15 m wide parallel to the
+    # shore, each a few percent in tone and a few centimetres in height, plus a brighter surf
+    # band at the waterline. Metre-scale bands cannot alias the way a sub-pixel normal can.
+    def water_y(x, z):
+        d = z - Z_SAND1
+        return Y_WATER + 0.030 * math.sin(d * 0.42) + 0.018 * math.sin(d * 0.97 + 2.1)
+
+    def water_c(x, z):
+        d = z - Z_SAND1
+        k = 0.88 + 0.24 * hash01(math.floor(d / 11.0), 0.0, 4.4)
+        if d < 7.0:
+            k *= 1.55
+        elif d < 16.0:
+            k *= 1.18
+        return tuple(min(1.0, c * k) for c in WATER_C)
+
+    grid('water_coast', X0, X1, Z_SAND1, Z_SAND1 + 40.0, water_y, water_c, 6.0)
+    grid('water_coast', X0, X1, Z_SAND1 + 40.0, Z_SAND1 + 240.0, water_y, water_c, 24.0)
 
     kerb_face('kerb_and_shoulder', Z_FOOT1, Y_WALK, Y_ROAD)
     kerb_face('kerb_and_shoulder', Z_ROAD1, Y_WALK, Y_ROAD)
