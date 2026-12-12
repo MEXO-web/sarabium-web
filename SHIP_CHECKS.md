@@ -60,3 +60,25 @@ now 300 m across (`shadow_span`, default 150) at 0.15 m per texel, bias -0.00015
 - The unsigned shop-depth normal: a depth carried as a magnitude loses front from back.
   See NOTES_PIPELINE.md.
 - `KERB` is a height (0.15 m), not a colour. The kerb colour is `KERB_COL`.
+
+## The light is measured, not chosen (12 December, 03:20)
+
+Sampled off the owner's reference image (`/downloads/image-353c7953.jpg`, 1344x756):
+
+- brightest 2 percent: (240,217,178) - the sun is warm, not white
+- darkest 5 percent: (37,32,23) - shadows are warm-dark, not neutral
+- top of sky: (72,107,125) - a desaturated blue-grey, not a clean blue
+- horizon band: (170,155,131) to (222,199,164) - warm haze
+
+Engine values that match it: sun azimuth 258, elevation 13, sun colour `0xffe6c0`,
+hemisphere sky `0xc2cfda` over ground `0x7d6c52`, sky zenith (0.34,0.50,0.66), sky horizon
+(0.88,0.82,0.71), fog and water haze (0.82,0.77,0.68).
+
+Consequence for cameras: a camera looking into a 13 degree sun blows out. Shoot with the sun
+behind-right. The hero looking west does not work; the hero looking south along the frontage
+does.
+
+## Cameras land inside buildings
+
+A position picked from coordinates alone is inside a block roughly half the time, and the
+frame comes back as a wall. Look at every frame before sending it, and report a wall as a wall.
