@@ -142,3 +142,32 @@ any particular grey. A frame-level check for 0.8 grey returns zero on a bad buil
 
 A position picked from coordinates alone is inside a block roughly half the time, and the
 frame comes back as a wall. Look at every frame before sending it, and report a wall as a wall.
+
+## The water env default is 0.45 (2026-12-12)
+
+Three frames from one coast camera at roughness 0.15, differing only in `?waterenv`:
+0.45, 0.9 and 1.1. At 1.1 the water mirrors the pale sky hard enough to erase its own
+albedo and the far half reads as haze. At 0.9 it is still washed. At 0.45 the albedo
+survives and the sea reads as a colour. **0.45 is the number.** The map side records the
+same value in `docs/SURFACE_CLASSIFICATION.md`. The coast loader as shipped still
+defaults to 1.1 and is overridden with `?waterenv=0.45`; the default flips to 0.45 in the
+next build that carries the strip.
+
+## A floor exported clockwise from above is invisible (2026-12-12)
+
+The first coast strip shipped its floors wound clockwise seen from above, with no NORMAL
+attribute. The loader adds up-normals for lighting, so the light looked right, but the
+materials were FrontSide, so every floor in the strip was a back face and got culled. The
+camera saw straight through the beach, the road and the promenade at the map's under-plane
+behind them. That plane was earth-coloured in one map and sea-coloured in the next, so the
+"sand changed colour" when the map changed and not when the sand did, and the sea appeared
+to stop at 314 m, which was the edge of the plane rather than the edge of the water.
+
+How it was found, in this order: hide the water mesh and get an identical frame; set the
+strip's materials double-sided in the page and watch the beach appear; then read the GLB
+and see the winding. When a surface looks wrong, find what covers it before arguing about
+its colour.
+
+The file is now correct rather than forgiven: it ships normals and every floor winds up,
+verified per layer on the shipped bytes, and the double-siding came back out. A loader
+that forgives a file that no longer needs forgiving is a cost paid in every build forever.
