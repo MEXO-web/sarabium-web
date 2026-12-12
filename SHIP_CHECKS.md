@@ -153,6 +153,22 @@ same value in `docs/SURFACE_CLASSIFICATION.md`. The coast loader as shipped stil
 defaults to 1.1 and is overridden with `?waterenv=0.45`; the default flips to 0.45 in the
 next build that carries the strip.
 
+## The palette default is `a` (2026-12-12)
+
+The renderer has no sky preset, no post pass and no saturation control. "The palette" is the
+sky gradient plus the sun and hemisphere colours, the exposure, and the sky canvas that
+doubles as the environment map. Two variants were cut from one base: **A**, GTA V's daylight
+coast, and **B**, half the change. A is the picture and is the default in build
+`87e0f7604d3b` with no query string. `?palette=off` and `?palette=b` still select the old
+look and the half version.
+
+It changes no geometry and no coast strip. Before it became a default it was checked against
+the town at the chase camera and against a narrow side street (x 352, z -1132 to -1150, eye
+2.2 m) off and on: the street does not read as a canyon, the sky above it goes from a washed
+181,199,214 to a blue 138,173,225, the road cools from 190,190,187 to 176,179,182, and the
+facades barely move. A bluer sky also deepens the sea for free, because the sky is the
+environment map.
+
 ## A floor exported clockwise from above is invisible (2026-12-12)
 
 The first coast strip shipped its floors wound clockwise seen from above, with no NORMAL
