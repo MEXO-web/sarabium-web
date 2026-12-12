@@ -37,7 +37,8 @@ X0, X1 = -6.0, 2028.0
 # the sun stays over the water fixes the edge as this one.
 Z_TOWN = 1.4
 FOOT, ROAD, ESP, BOARD, SAND = 3.0, 10.5, 14.5, 5.0, 40.0
-Y_WALK, Y_ROAD, Y_SAND_TOP, Y_WATER = 0.15, 0.05, 0.12, 0.0
+Y_WALK, Y_ROAD, Y_SAND_TOP, Y_WATER = 0.15, 0.05, 0.30, 0.0
+DECK_Y = 1.20
 # Y_WATER is where the sand meets the water, and the sea surface is lifted above it by
 # WATER_BASE. Both used to sit under 0.0 and that is why the sea could not be found in a frame:
 # the town map ships a backstop ring, one flat plane at height -0.05 that runs from the raster
@@ -78,6 +79,33 @@ MOUTH_SPANS = [
     (1622.01, 1634.43),
     (1922.80, 1950.25),
 ]
+
+# --- the promenade --------------------------------------------------------------------------
+# The coast was built flat and the backstop ring is why: the ring is a plane at -0.05 under the
+# whole coast, so nothing could go below it, and the sand could only fall 12 cm over 40 m. Every
+# umbrella foot stood within 9 cm of every other, which is the tell that says flat plane.
+#
+# The approved reference is Vespucci, whose ocean front walk is a raised promenade with a sea
+# wall and steps down to the sand. So the fall goes above the ring instead of through it:
+#   coast road 0.05, esplanade 0.15 (unchanged, the road's frontage),
+#   boardwalk band 29.4-34.4 becomes a deck at 1.20,
+#   sea wall 0.90 m on the deck's south side down to the sand at 0.30,
+#   sand falls 0.30 to 0.00 at the waterline over 40 m, a 0.75 per cent beach.
+# Nothing in the strip goes below 0.0 except the waterline skirt, so the ring stays where it is
+# until the ring hole is cut in the same map rebuild that follows this.
+#
+# Twenty flights down to the sand: one at each of the ten mouths, ten intermediate so no gap
+# exceeds 150 m, widest 122.5 m. And one flight up from the esplanade to the deck at each mouth,
+# because that is where a player arrives from the town.
+DECK_Z0, DECK_Z1 = Z_ESP1, Z_BOARD1
+FLIGHT_W, MOUTH_FLIGHT_W = 3.0, 4.0
+RISER, GOING = 0.150, 0.30
+LAND_TOP, LAND_BOT = 1.5, 1.5
+SAND_FLIGHTS = [
+    78.3, 195.5, 209.0, 323.5, 438.0, 552.4, 616.6, 658.8, 759.2, 859.6,
+    960.0, 1082.6, 1205.1, 1327.6, 1450.2, 1572.7, 1628.2, 1731.0, 1833.8, 1936.5,
+]
+ESP_FLIGHTS = [(a + b) / 2.0 for a, b in MOUTH_SPANS]
 
 SAND_DRY = (0.560, 0.500, 0.395)
 SAND_WET = (0.395, 0.360, 0.300)
@@ -247,14 +275,106 @@ def mouth_sides(name, za, zb, ytop, ybot, spans):
                            c, c + 2, c + 1, c, c + 3, c + 2))
 
 
+def _q(L, p0, p1, p2, p3, col, both=True):
+    """One quad. Both windings by default: a vertical face's facing is not promised, and the
+    props material is double-sided anyway."""
+    b = len(L['v'])
+    L['v'].extend([p0, p1, p2, p3])
+    L['c'].extend([col] * 4)
+    L['i'].extend((b, b + 1, b + 2, b, b + 2, b + 3))
+    if both:
+        L['i'].extend((b, b + 2, b + 1, b, b + 3, b + 2))
+
+
+def flight(name, xc, z0, ytop, w, col, dirn=1, ybot=None, riser=RISER, going=GOING,
+           land_top=LAND_TOP, land_bot=LAND_BOT, skirt=0.70):
+    """A stair from ytop at z0, running in direction dirn, landing on the sand at the far end.
+
+    ybot is solved from sand_y at the far end of the bottom landing, so the last tread meets the
+    sand and there is no lip at the bottom. Landings at both ends: a flight that starts straight
+    off a deck is where a lip appears, and the bottom landing is the join a player's feet hit.
+    Side skirts drop below the treads so the flight does not float where the sand falls away.
+    """
+    L = layer(name)
+    # The bottom landing follows the sand exactly: its north edge at the sand's height there and
+    # its south edge at the sand's height there, a 1.1 cm drop over 1.5 m. A level landing cannot
+    # be flush with a beach that falls - it stands proud at one edge and is buried at the other -
+    # and a 0.75 per cent slope is level to walk on.
+    if ybot is None:
+        ybot = sand_y(xc, z0 + dirn * (land_top + land_bot))
+        for _ in range(2):
+            n = max(1, int(round((ytop - ybot) / riser)))
+            ybot = sand_y(xc, z0 + dirn * (land_top + (n - 1) * going))
+    n = max(1, int(round((ytop - ybot) / riser)))
+    r = (ytop - ybot) / n
+    zt = z0 + dirn * land_top
+    zb = zt + dirn * (n - 1) * going
+    zf = zb + dirn * land_bot
+    xl, xr = xc - w / 2.0, xc + w / 2.0
+    yb_n, yb_f = sand_y(xc, zb), sand_y(xc, zf)
+    _q(L, (xl, ytop, z0), (xr, ytop, z0), (xr, ytop, zt), (xl, ytop, zt), col)
+    # n risers means n-1 treads between the top landing and the bottom one: emitting the nth
+    # tread as well put a triangle coplanar with the bottom landing, which is z-fighting on the
+    # last step, and left the flight reading as one riser short.
+    for k in range(n - 1):
+        za = zt + dirn * k * going
+        zbb = zt + dirn * (k + 1) * going
+        y = ytop - (k + 1) * r
+        _q(L, (xl, y, za), (xr, y, za), (xr, y, zbb), (xl, y, zbb), col)
+        yprev = ytop - k * r
+        _q(L, (xl, yprev, za), (xr, yprev, za), (xr, y, za), (xl, y, za), col)
+    _q(L, (xl, yb_n + r, zb), (xr, yb_n + r, zb), (xr, yb_n, zb), (xl, yb_n, zb), col)
+    _q(L, (xl, yb_n, zb), (xr, yb_n, zb), (xr, yb_f, zf), (xl, yb_f, zf), col)
+    for xs in (xl, xr):
+        _q(L, (xs, ytop - skirt, z0), (xs, ytop - skirt, zf), (xs, yb_f, zf), (xs, ytop, z0), col)
+        _q(L, (xs, yb_f - skirt, zf), (xs, yb_f - skirt, zb), (xs, yb_n, zb), (xs, yb_f, zf), col)
+    return n, r, yb_n, zf
+
+
+def wall_runs(name, za, ybot, ytop, col, gaps, step=8.0):
+    """A vertical face at constant z, in runs that stop at the given x gaps."""
+    L = layer(name)
+    edges = sorted(set([X0 + (X1 - X0) * i / max(1, int(round((X1 - X0) / step)))
+                        for i in range(max(1, int(round((X1 - X0) / step))) + 1)]
+                       + [v for g in gaps for v in g if X0 < v < X1]))
+    for xa, xb in zip(edges, edges[1:]):
+        mid = (xa + xb) / 2.0
+        if any(a <= mid <= b for a, b in gaps):
+            continue
+        _q(L, (xa, ybot, za), (xb, ybot, za), (xb, ytop, za), (xa, ytop, za), col)
+
+
 def main():
     grid_mouths('ground_pavement', X0, X1, Z_TOWN, Z_FOOT1, foot_y, foot_c, 8.0, MOUTH_SPANS)
     f, c = const(Y_ROAD, ROAD_C)
     grid('road_surface_coast', X0, X1, Z_FOOT1, Z_ROAD1, f, road_c, 8.0)
     f, c = const(Y_WALK, PAVE)
     grid('ground_pavement', X0, X1, Z_ROAD1, Z_ESP1, f, pave_c, 8.0)
+    # the promenade deck, where the boardwalk band used to be a flat band of pavement
+    f, c = const(DECK_Y, PAVE)
     grid('ground_pavement', X0, X1, Z_ESP1, Z_BOARD1, f, pave_c, 8.0)
     grid('ground_sand', X0, X1, Z_BOARD1, Z_SAND1, sand_y, sand_c, 6.0)
+
+    # --- the sea wall, the deck's north wall, and the flights ---------------------------------
+    WALL_C = (0.360, 0.320, 0.255)
+    TREAD_C = (0.395, 0.345, 0.265)
+    sand_gaps = [(x - FLIGHT_W / 2.0, x + FLIGHT_W / 2.0) for x in SAND_FLIGHTS]
+    esp_gaps = [(x - MOUTH_FLIGHT_W / 2.0, x + MOUTH_FLIGHT_W / 2.0) for x in ESP_FLIGHTS]
+    wall_runs('street_props_seawall', Z_BOARD1, Y_SAND_TOP, DECK_Y, WALL_C, sand_gaps)
+    wall_runs('street_props_seawall', Z_ESP1, Y_WALK, DECK_Y, WALL_C, esp_gaps)
+    _nf = 0
+    _risers = []
+    for _x in SAND_FLIGHTS:
+        n, r, yb, zf = flight('street_props_seawall', _x, Z_BOARD1, DECK_Y, FLIGHT_W, TREAD_C)
+        _risers.append((round(_x, 1), n, round(r, 3), round(yb, 3)))
+        _nf += 1
+    for _x in ESP_FLIGHTS:
+        flight('street_props_seawall', _x, Z_ESP1, DECK_Y, MOUTH_FLIGHT_W, TREAD_C,
+               dirn=-1, ybot=Y_WALK)
+        _nf += 1
+    print('flights %d (%d to the sand, %d up from the esplanade)' % (_nf, len(SAND_FLIGHTS), len(ESP_FLIGHTS)))
+    print('  sand flights (x, risers, riser m, bottom y): %s' % (_risers[:6],))
+    print('  bottom y range %.3f..%.3f' % (min(r[3] for r in _risers), max(r[3] for r in _risers)))
     # The shipping renderer has no water shader: look.js only sets roughness 0.22 and an
     # environment intensity on anything named water, so a flat plane reads as glass and fine
     # normal detail would alias into white speckle at a grazing angle. The sea therefore
@@ -400,8 +520,8 @@ def main():
     _bin_c = (0.24, 0.28, 0.22)
     _nb = 0
     for _bx in range(60, int(X1) - 60, 120):
-        _bz = Z_BOARD1 + 0.9
-        _box(Lp, float(_bx), sand_y(float(_bx), _bz), _bz, 0.55, 0.95, 0.55, _bin_c, 0.0)
+        _bz = Z_BOARD1 - 0.8          # on the deck, not on the sand
+        _box(Lp, float(_bx), DECK_Y, _bz, 0.55, 0.95, 0.55, _bin_c, 0.0)
         _nb += 1
     _lg = (0.86, 0.84, 0.78)
     _nl = 0

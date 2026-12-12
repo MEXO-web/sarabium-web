@@ -27,11 +27,11 @@ MOUTH_SPANS = [
 ]
 STEP = 0.05
 Z0, Z1 = 1.4, 5.4
-FLAT = 0.06          # a triangle whose three vertices are within this in height is a surface
+FLAT_NY = 0.55       # a triangle whose normal is at least this vertical is a surface
 
 
-def glb_tris(path):
-    """(x, height, map z) triangles from the coast strip's GLB."""
+def glb_tris(path, only=None):
+    """(x, height, map z) triangles from the coast strip's GLB, optionally only some layers."""
     d = open(path, 'rb').read()
     ln = struct.unpack('<I', d[12:16])[0]
     g = json.loads(d[20:20 + ln])
@@ -39,6 +39,8 @@ def glb_tris(path):
     base = 20 + ln + 8
     out = []
     for me in g['meshes']:
+        if only is not None and me.get('name') not in only:
+            continue
         for pr in me['primitives']:
             ai = pr['attributes'].get('POSITION')
             ii = pr.get('indices')
@@ -75,9 +77,19 @@ def town_tris(path, layers):
 
 
 def flat_tris(groups):
+    """Keep the surfaces: triangles whose normal is within about 57 degrees of vertical.
+
+    The old test kept triangles whose three vertices were within 6 cm in height, which threw
+    away the sand itself - a 6 m cell on a 0.75 per cent beach with a 4.8 cm swell varies by
+    more than that - and quietly measured something else instead. A normal test keeps every
+    walkable surface and drops every wall, whatever its size."""
     A = np.concatenate(groups, 0)
-    h = A[:, :, 1]
-    return A[(h.max(1) - h.min(1)) <= FLAT]
+    e1 = A[:, 1, :] - A[:, 0, :]
+    e2 = A[:, 2, :] - A[:, 0, :]
+    n = np.cross(e1, e2)
+    ln = np.linalg.norm(n, axis=1)
+    ln[ln == 0] = 1.0
+    return A[(np.abs(n[:, 1]) / ln) >= FLAT_NY]
 
 
 def surface_at(A, x, z):
@@ -100,11 +112,19 @@ def surface_at(A, x, z):
     ins = ok & (a >= -0.02) & (b >= -0.02) & (c >= -0.02)
     if not ins.any():
         return None
-    return float(C[ins][:, :, 1].mean(1).max())
+    # Interpolate. The triangle's mean is not the surface height at the point: on a 6 m sand
+    # cell that error is several centimetres, which is the same size as the joins being tested.
+    ya, yb2, yc2 = C[:, 0, 1], C[:, 1, 1], C[:, 2, 1]
+    h = a * ya + b * yb2 + c * yc2
+    return float(h[ins].max())
 
 
 def main():
-    A = flat_tris(glb_tris('work/coast_strip.glb') + town_tris('tris_fx_base.pkl', (0, 1, 2)))
+    # The furniture is excluded: a canopy is a near-horizontal surface 2.5 m up, and a probe
+    # that takes the highest surface at a point would measure the umbrella instead of the beach.
+    GROUND = ('ground_pavement', 'ground_sand', 'road_surface_coast', 'water_coast',
+              'kerb_and_shoulder', 'street_props_seawall')
+    A = flat_tris(glb_tris('work/coast_strip.glb', GROUND) + town_tris('tris_fx_base.pkl', (0, 1, 2)))
     print('near-horizontal triangles in play: %d' % len(A))
     worst = 0.0
     for k, (a, b) in enumerate(MOUTH_SPANS, 1):
@@ -123,4 +143,5 @@ def main():
     print('worst jump on any of the thirty lines: %.3f m' % worst)
 
 
-main()
+if __name__ == '__main__':
+    main()
