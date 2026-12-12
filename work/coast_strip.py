@@ -37,7 +37,15 @@ X0, X1 = -6.0, 2028.0
 # the sun stays over the water fixes the edge as this one.
 Z_TOWN = 1.4
 FOOT, ROAD, ESP, BOARD, SAND = 3.0, 10.5, 14.5, 5.0, 40.0
-Y_WALK, Y_ROAD, Y_SAND_TOP, Y_WATER = 0.15, 0.05, 0.12, -0.05
+Y_WALK, Y_ROAD, Y_SAND_TOP, Y_WATER = 0.15, 0.05, 0.12, 0.0
+# Y_WATER is where the sand meets the water, and the sea surface is lifted above it by
+# WATER_BASE. Both used to sit under 0.0 and that is why the sea could not be found in a frame:
+# the town map ships a backstop ring, one flat plane at height -0.05 that runs from the raster
+# edge out to -3000/+5000 m on every side so a player who leaves the street never sees void. The
+# whole coast is outside the raster, so the ring covers the sea, and the old water surface
+# (-0.094..-0.012) was mostly BELOW it. The ring was not z-fighting the sea, it was in front of
+# it. The sea now sits at 0.05 plus its swell, 5 to 15 cm above the ring, and the sand runs down
+# to 0.0 so the waterline is where the water actually is.
 
 Z_FOOT1 = Z_TOWN + FOOT
 Z_ROAD1 = Z_FOOT1 + ROAD
@@ -248,9 +256,11 @@ def main():
     # carries its structure in geometry and vertex colour: bands 9 to 15 m wide parallel to the
     # shore, each a few percent in tone and a few centimetres in height, plus a brighter surf
     # band at the waterline. Metre-scale bands cannot alias the way a sub-pixel normal can.
+    WATER_BASE = 0.05
+
     def water_y(x, z):
         d = z - Z_SAND1
-        return Y_WATER + 0.030 * math.sin(d * 0.42) + 0.018 * math.sin(d * 0.97 + 2.1)
+        return WATER_BASE + 0.030 * math.sin(d * 0.42) + 0.018 * math.sin(d * 0.97 + 2.1)
 
     def water_c(x, z):
         d = z - Z_SAND1
@@ -263,6 +273,21 @@ def main():
 
     grid('water_coast', X0, X1, Z_SAND1, Z_SAND1 + 40.0, water_y, water_c, 6.0)
     grid('water_coast', X0, X1, Z_SAND1 + 40.0, Z_SAND1 + 240.0, water_y, water_c, 24.0)
+    # The shore edge: a skirt from the water surface down past the backstop ring, so the sea is
+    # a body of water with an edge and not a sheet lying on the ground. Both windings, because a
+    # vertical face's facing is not promised by the renderer.
+    _Lw = layer('water_coast')
+    _sk = int(round((X1 - X0) / 6.0))
+    for _i in range(_sk):
+        _xa = X0 + (X1 - X0) * _i / _sk
+        _xb = X0 + (X1 - X0) * (_i + 1) / _sk
+        _ya, _yb = water_y(_xa, Z_SAND1), water_y(_xb, Z_SAND1)
+        _b = len(_Lw['v'])
+        _Lw['v'].extend([(_xa, -0.60, Z_SAND1), (_xb, -0.60, Z_SAND1),
+                         (_xb, _yb, Z_SAND1), (_xa, _ya, Z_SAND1)])
+        _Lw['c'].extend([tuple(c * 1.45 for c in WATER_C)] * 4)
+        _Lw['i'].extend((_b, _b + 1, _b + 2, _b, _b + 2, _b + 3,
+                         _b, _b + 2, _b + 1, _b, _b + 3, _b + 2))
 
     kerb_face('kerb_and_shoulder', Z_FOOT1, Y_WALK, Y_ROAD, spans=MOUTH_SPANS)
     kerb_face('kerb_and_shoulder', Z_ROAD1, Y_WALK, Y_ROAD)
